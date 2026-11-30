@@ -18,7 +18,9 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | Database and agent config mode `0600` | Pass |
 | `mcp-remote` stdio bridge with a bearer header | Pass (`list_machines`) |
 | `docker compose up --build -d` | Pass. Container logs the cleartext warning. `GET /healthz` on `127.0.0.1:8787` is ok. Enrollment via `compose exec` works. |
-| Caddy `tls internal` on `localhost:8443` in front of that port | Pass. Health and `/.well-known/oauth-authorization-server` over HTTPS with the internal CA. |
+| Caddy `tls internal` on `localhost:8443` in front of that port | Pass. Health and authorization-server metadata over HTTPS with the internal CA. |
+| Fake web connector (`scripts/fake-web-client`) | Pass. Chrome opens the approval page over HTTPS, submits the one-time code and a read-only grant, and the redirect lands on `https://chatgpt.example:8444/callback` (a different origin). Discovery, DCR, PKCE, `resource`, `tools/list`, `tools/call`, shell denial, refresh, and revoke all passed. |
+| MCP Inspector CLI | Pass. `npx @modelcontextprotocol/inspector --cli` listed tools over HTTPS with the connector's access token and `NODE_EXTRA_CA_CERTS`. |
 
 ## Commands
 
@@ -26,4 +28,6 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 bash scripts/e2e.sh
 ```
 
-The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. It then revokes the narrow token, drives `npx mcp-remote`, and repeats the relay through Docker and Caddy.
+The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. It then revokes the narrow token and drives `npx mcp-remote`.
+
+The Docker half publishes the relay on `127.0.0.1:8787` with `--public-url https://localhost:8443`. Caddy terminates TLS for that origin and for `https://chatgpt.example:8444`, which proxies to the fake connector's callback. `scripts/fake-web-client` is the hosted-client stand-in: Chrome submits the real approval form, then the official Go SDK and the MCP Inspector call the relay.

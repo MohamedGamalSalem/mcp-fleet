@@ -30,6 +30,7 @@ else
   exit 1
 fi
 
+echo "logs: $LOG"
 echo "== build =="
 CGO_ENABLED=0 go build -o "$RUN/bin/fleet-relay" ./cmd/fleet-relay
 CGO_ENABLED=0 go build -o "$RUN/bin/fleet-agent" ./cmd/fleet-agent
@@ -158,7 +159,12 @@ else
   echo "docker is required" >&2
   exit 1
 fi
-$DOCKER compose up --build -d
+cat > "$RUN/compose.override.yml" <<'EOF'
+services:
+  relay:
+    command: ["serve", "--listen", ":8787", "--db", "/data/fleet.db", "--public-url", "https://localhost:8443"]
+EOF
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true
   grep -q 'TLS is off' "$LOG/compose.log" && break
@@ -173,6 +179,9 @@ if [[ ! -x "$RUN/bin/caddy" ]]; then
   curl -fsSL -o "$RUN/caddy.tgz" https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
   tar -C "$RUN/bin" -xzf "$RUN/caddy.tgz" caddy
 fi
+if ! grep -q '[[:space:]]chatgpt\.example$' /etc/hosts; then
+  echo '127.0.0.1 chatgpt.example' | sudo tee -a /etc/hosts >/dev/null
+fi
 cat > "$RUN/Caddyfile" <<'EOF'
 {
 	auto_https disable_redirects
@@ -181,16 +190,38 @@ localhost:8443 {
 	tls internal
 	reverse_proxy 127.0.0.1:8787
 }
+chatgpt.example:8444 {
+	tls internal
+	reverse_proxy 127.0.0.1:9099
+}
 EOF
 "${TMUX[@]}" new-session -d -s e2e-caddy -- bash -c "exec $RUN/bin/caddy run --config $RUN/Caddyfile > $LOG/caddy.log 2>&1"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  grep -q 'certificate obtained successfully' "$LOG/caddy.log" 2>/dev/null && break
-  sleep 0.3
-done
 CA=${XDG_DATA_HOME:-$HOME/.local/share}/caddy/pki/authorities/local/root.crt
-curl -fsS --cacert "$CA" https://localhost:8443/healthz >/dev/null
+ready=0
+for _ in $(seq 1 40); do
+  if [[ -f "$CA" ]] && curl -fsS --cacert "$CA" https://localhost:8443/healthz >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$ready" != "1" ]]; then
+  echo "caddy did not become ready" >&2
+  cat "$LOG/caddy.log" >&2 || true
+  exit 1
+fi
 curl -fsS --cacert "$CA" https://localhost:8443/.well-known/oauth-authorization-server | grep -q '"code_challenge_methods_supported"'
-$DOCKER compose exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
-$DOCKER compose down
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
+WEB_CODE=$(sed -n 's/^approval code: //p' "$LOG/compose-approval.txt")
+echo "== fake web connector =="
+(cd "$ROOT/scripts/fake-web-client" && go mod tidy && go run . \
+  --relay https://localhost:8443 \
+  --ca "$CA" \
+  --callback https://chatgpt.example:8444/callback \
+  --listen 127.0.0.1:9099 \
+  --approval "$WEB_CODE" \
+  --machine laptop)
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down
 DOCKER=""
 echo "e2e ok"

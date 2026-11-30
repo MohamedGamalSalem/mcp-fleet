@@ -11,14 +11,14 @@ import (
 
 func TestTokenTTL(t *testing.T) {
 	s := openTest(t)
-	raw, _, err := s.CreateTokenTTL("short", []string{"laptop"}, 20*time.Millisecond)
+	raw, _, err := s.CreateTokenTTL("short", []string{"laptop"}, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AuthenticateToken(raw); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(40 * time.Millisecond)
+	time.Sleep(4 * time.Second)
 	if _, err := s.AuthenticateToken(raw); !errors.Is(err, ErrTokenExpired) {
 		t.Fatalf("expired token: %v", err)
 	}
