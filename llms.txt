@@ -6,16 +6,18 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 
 ## Docs
 
-- [README](README.md): what it is, quickstart, client setup, configuration, security
+- [README](README.md): what it is, quickstart, connect any MCP client, configuration, security
 - [MCP tools](README.md#mcp-tools): generated table of tool names and arguments
-- [OAuth design](docs/oauth.md): not implemented; bearer tokens are the v0.1 auth
-- [Roadmap](ROADMAP.md): Playwright, Computer Use, P2P transfer, fan-out, dashboard
-- [AGENTS.md](AGENTS.md): repository layout, test commands, how to add a tool
+- [OAuth](docs/oauth.md): one authorization server for every spec-compliant client
+- [Roadmap](ROADMAP.md): what is not in this tree
+- [AGENTS.md](AGENTS.md): repository layout, test commands, the end-to-end check, how to add a tool
 
 ## Commands
 
 - `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db`
-- `fleet-relay token create --name NAME --machines a,b`
+- `fleet-relay oauth code` then the client adds `https://<host>/mcp`
+- `fleet-relay token create --name NAME --machines a,b` for a static bearer token
+- `fleet-relay oauth client list` and `fleet-relay oauth grant revoke --id ID`
 - `fleet-relay enroll create --name MACHINE`
 - `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR`
 - `fleet-agent run`

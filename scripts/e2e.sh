@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+# Live end-to-end check for a pull request.
+# Starts a real relay and two agents, runs every tool plus the OAuth flow,
+# then brings the relay up again with Docker and Caddy TLS.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT"
+RUN=$(mktemp -d)
+LOG=$RUN/logs
+mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
+cleanup() {
+  if [[ -n "${DOCKER:-}" ]]; then
+    $DOCKER compose down >/dev/null 2>&1 || true
+  fi
+  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy; do
+    tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
+  done
+  jobs -p | xargs -r kill >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+if command -v tmux >/dev/null; then
+  TMUX=(tmux)
+  if [[ -f /exec-daemon/tmux.portal.conf ]]; then
+    TMUX=(tmux -f /exec-daemon/tmux.portal.conf)
+  fi
+else
+  echo "tmux is required" >&2
+  exit 1
+fi
+
+echo "logs: $LOG"
+echo "== build =="
+CGO_ENABLED=0 go build -o "$RUN/bin/fleet-relay" ./cmd/fleet-relay
+CGO_ENABLED=0 go build -o "$RUN/bin/fleet-agent" ./cmd/fleet-agent
+RELAY=$RUN/bin/fleet-relay
+AGENT=$RUN/bin/fleet-agent
+DB=$RUN/fleet.db
+
+echo "== plain relay =="
+"${TMUX[@]}" new-session -d -s e2e-relay -- bash -c "exec $RELAY serve --listen 127.0.0.1:8787 --db $DB > $LOG/relay.log 2>&1"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  curl -fsS http://127.0.0.1:8787/healthz >/dev/null 2>&1 && break
+  sleep 0.2
+done
+curl -fsS http://127.0.0.1:8787/healthz >/dev/null
+
+$RELAY enroll create --name laptop --db "$DB" > "$LOG/enroll-laptop.txt"
+$RELAY enroll create --name workstation --db "$DB" > "$LOG/enroll-work.txt"
+CODE_L=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-laptop.txt")
+CODE_W=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-work.txt")
+$AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_L" --name laptop --root "$RUN/laptop" --config "$RUN/cfg/laptop.json"
+$AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_W" --name workstation --root "$RUN/work" --config "$RUN/cfg/work.json"
+"${TMUX[@]}" new-session -d -s e2e-laptop -- bash -c "exec $AGENT run --config $RUN/cfg/laptop.json > $LOG/laptop.log 2>&1"
+"${TMUX[@]}" new-session -d -s e2e-work -- bash -c "exec $AGENT run --config $RUN/cfg/work.json > $LOG/work.log 2>&1"
+sleep 0.5
+
+$RELAY token create --name both --machines laptop,workstation --db "$DB" > "$LOG/token-both.txt"
+$RELAY token create --name one --machines laptop --grant laptop=read,write,shell,git,transfer --db "$DB" > "$LOG/token-one.txt"
+$RELAY oauth code --db "$DB" > "$LOG/approval.txt"
+TOKEN_BOTH=$(sed -n 's/^client token: //p' "$LOG/token-both.txt")
+TOKEN_ONE=$(sed -n 's/^client token: //p' "$LOG/token-one.txt")
+APPROVAL=$(sed -n 's/^approval code: //p' "$LOG/approval.txt")
+
+echo "== duplicate agent =="
+"${TMUX[@]}" new-session -d -s e2e-dup -- bash -c "exec $AGENT run --config $RUN/cfg/laptop.json > $LOG/dup.log 2>&1"
+sleep 0.6
+if ! grep -q 'already connected' "$LOG/dup.log"; then
+  echo "duplicate agent was not rejected" >&2
+  cat "$LOG/dup.log" >&2
+  exit 1
+fi
+"${TMUX[@]}" kill-session -t e2e-dup || true
+
+echo "== tools, transfer, oauth, signals =="
+LPID=$(ps -eo pid,cmd | awk '/fleet-agent run --config/ && /laptop.json/ && !/awk/ {print $1; exit}')
+WPID=$(ps -eo pid,cmd | awk '/fleet-agent run --config/ && /work.json/ && !/awk/ {print $1; exit}')
+FLEET_E2E_URL=http://127.0.0.1:8787 \
+FLEET_E2E_TOKEN="$TOKEN_BOTH" \
+FLEET_E2E_TOKEN_ONE="$TOKEN_ONE" \
+FLEET_E2E_LAPTOP="$RUN/laptop" \
+FLEET_E2E_WORK="$RUN/work" \
+FLEET_E2E_APPROVAL="$APPROVAL" \
+FLEET_E2E_LAPTOP_PID="$LPID" \
+FLEET_E2E_WORK_PID="$WPID" \
+  go test -tags e2e -count=1 -timeout 180s ./internal/e2e
+
+MODE=$(stat -c '%a' "$DB")
+if [[ "$MODE" != "600" ]]; then
+  echo "db mode $MODE" >&2
+  exit 1
+fi
+CFG_MODE=$(stat -c '%a' "$RUN/cfg/laptop.json")
+if [[ "$CFG_MODE" != "600" ]]; then
+  echo "config mode $CFG_MODE" >&2
+  exit 1
+fi
+
+$RELAY token revoke --name one --db "$DB"
+REV=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp \
+  -H "Authorization: Bearer $TOKEN_ONE" -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' --data '{}')
+if [[ "$REV" != "401" ]]; then
+  echo "revoked token status $REV" >&2
+  exit 1
+fi
+
+echo "== mcp-remote =="
+if command -v npx >/dev/null; then
+  TMP=$(mktemp -d)
+  cat > "$TMP/go.mod" <<'EOF'
+module e2ebridge
+go 1.25.0
+require github.com/modelcontextprotocol/go-sdk v1.9.0
+EOF
+  cat > "$TMP/main.go" <<'EOF'
+package main
+import (
+  "context"
+  "fmt"
+  "os"
+  "os/exec"
+  "strings"
+  "time"
+  "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+func main() {
+  ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+  defer cancel()
+  cmd := exec.Command("npx", "-y", "mcp-remote", os.Getenv("URL"), "--header", "Authorization: Bearer "+os.Getenv("TOKEN"))
+  cmd.Stderr = os.Stderr
+  c := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil)
+  s, err := c.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+  if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+  defer s.Close()
+  res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "list_machines", Arguments: map[string]any{}})
+  if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
+  var b strings.Builder
+  for _, c := range res.Content { if t, ok := c.(*mcp.TextContent); ok { b.WriteString(t.Text) } }
+  if res.IsError || !strings.Contains(b.String(), "workstation") { fmt.Fprintln(os.Stderr, b.String()); os.Exit(1) }
+  fmt.Println("mcp-remote ok")
+}
+EOF
+  (cd "$TMP" && go mod tidy && URL=http://127.0.0.1:8787/mcp TOKEN="$TOKEN_BOTH" go run .)
+else
+  echo "npx is required for the mcp-remote check" >&2
+  exit 1
+fi
+
+echo "== docker + caddy =="
+"${TMUX[@]}" kill-session -t e2e-relay >/dev/null 2>&1 || true
+"${TMUX[@]}" kill-session -t e2e-work >/dev/null 2>&1 || true
+if docker info >/dev/null 2>&1; then
+  DOCKER=docker
+elif sudo docker info >/dev/null 2>&1; then
+  DOCKER="sudo docker"
+else
+  echo "docker is required" >&2
+  exit 1
+fi
+cat > "$RUN/compose.override.yml" <<'EOF'
+services:
+  relay:
+    command: ["serve", "--listen", ":8787", "--db", "/data/fleet.db", "--public-url", "https://localhost:8443"]
+EOF
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true
+  grep -q 'TLS is off' "$LOG/compose.log" && break
+  sleep 0.3
+done
+if ! grep -q 'TLS is off' "$LOG/compose.log"; then
+  echo "compose did not log the cleartext warning" >&2
+  exit 1
+fi
+curl -fsS http://127.0.0.1:8787/healthz >/dev/null
+if [[ ! -x "$RUN/bin/caddy" ]]; then
+  curl -fsSL -o "$RUN/caddy.tgz" https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
+  tar -C "$RUN/bin" -xzf "$RUN/caddy.tgz" caddy
+fi
+if ! grep -q '[[:space:]]chatgpt\.example$' /etc/hosts; then
+  echo '127.0.0.1 chatgpt.example' | sudo tee -a /etc/hosts >/dev/null
+fi
+cat > "$RUN/Caddyfile" <<'EOF'
+{
+	auto_https disable_redirects
+}
+localhost:8443 {
+	tls internal
+	reverse_proxy 127.0.0.1:8787
+}
+chatgpt.example:8444 {
+	tls internal
+	reverse_proxy 127.0.0.1:9099
+}
+EOF
+"${TMUX[@]}" new-session -d -s e2e-caddy -- bash -c "exec $RUN/bin/caddy run --config $RUN/Caddyfile > $LOG/caddy.log 2>&1"
+CA=${XDG_DATA_HOME:-$HOME/.local/share}/caddy/pki/authorities/local/root.crt
+ready=0
+for _ in $(seq 1 40); do
+  if [[ -f "$CA" ]] && curl -fsS --cacert "$CA" https://localhost:8443/healthz >/dev/null 2>&1; then
+    ready=1
+    break
+  fi
+  sleep 0.5
+done
+if [[ "$ready" != "1" ]]; then
+  echo "caddy did not become ready" >&2
+  cat "$LOG/caddy.log" >&2 || true
+  exit 1
+fi
+curl -fsS --cacert "$CA" https://localhost:8443/.well-known/oauth-authorization-server | grep -q '"code_challenge_methods_supported"'
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
+grep -q 'enrollment code:' "$LOG/compose-enroll.txt"
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
+WEB_CODE=$(sed -n 's/^approval code: //p' "$LOG/compose-approval.txt")
+echo "== fake web connector =="
+(cd "$ROOT/scripts/fake-web-client" && go mod tidy && go run . \
+  --relay https://localhost:8443 \
+  --ca "$CA" \
+  --callback https://chatgpt.example:8444/callback \
+  --listen 127.0.0.1:9099 \
+  --approval "$WEB_CODE" \
+  --machine laptop)
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down
+DOCKER=""
+echo "e2e ok"

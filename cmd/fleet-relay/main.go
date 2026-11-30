@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/oauth"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/relay"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/store"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/version"
@@ -44,6 +45,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "oauth":
+		if err := oauthCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-version":
 		fmt.Println(version.Version)
 	case "help", "-h", "--help":
@@ -58,13 +64,18 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
-  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--tls-cert file] [--tls-key file]
-  fleet-relay token create --name NAME --machines a,b|--machines '*'
+  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--public-url https://host] [--tls-cert file] [--tls-key file]
+  fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]
   fleet-relay token list
   fleet-relay token revoke --name NAME
   fleet-relay enroll create --name MACHINE [--ttl 15m]
   fleet-relay machine list
   fleet-relay machine revoke --name MACHINE
+  fleet-relay oauth code [--ttl 15m]
+  fleet-relay oauth client list
+  fleet-relay oauth client revoke --id CLIENT
+  fleet-relay oauth grant list
+  fleet-relay oauth grant revoke --id TOKEN_ID
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)
@@ -94,6 +105,7 @@ func serve(args []string) error {
 	dbPath := fs.String("db", defaultDB(), "sqlite database path")
 	cert := fs.String("tls-cert", "", "TLS certificate file")
 	key := fs.String("tls-key", "", "TLS private key file")
+	publicURL := fs.String("public-url", "", "origin clients use, such as https://fleet.example.com")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -108,6 +120,7 @@ func serve(args []string) error {
 	defer st.Close()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	srv := relay.New(st, log)
+	srv.PublicURL = strings.TrimRight(*publicURL, "/")
 	httpSrv := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),
@@ -145,7 +158,13 @@ func tokenCmd(args []string) error {
 		fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 		name := fs.String("name", "", "client name")
 		machines := fs.String("machines", "", "comma-separated machine names, or *")
+		ttl := fs.Duration("ttl", 0, "optional lifetime; 0 means no expiry")
 		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		var grants []string
+		fs.Func("grant", "machine=read,write,shell,git,transfer (repeatable; omit for every capability)", func(v string) error {
+			grants = append(grants, v)
+			return nil
+		})
 		fs.SetOutput(os.Stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
@@ -158,11 +177,32 @@ func tokenCmd(args []string) error {
 			return err
 		}
 		defer st.Close()
-		raw, tok, err := st.CreateToken(*name, splitList(*machines))
+		caps := map[string][]string{}
+		for _, spec := range grants {
+			machine, list, err := oauth.ParseGrantSpec(spec)
+			if err != nil {
+				return err
+			}
+			caps[machine] = list
+		}
+		capsJSON, err := oauth.GrantsJSON(caps)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("client token: %s\nname: %s\nmachines: %s\n\nThis token is shown once. The relay stores only its SHA-256 hash.\nSend it as: Authorization: Bearer %s\n", raw, tok.Name, strings.Join(tok.Machines, ","), raw)
+		raw, tok, err := st.CreateTokenGrants(*name, splitList(*machines), *ttl, capsJSON)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("client token: %s\nname: %s\nmachines: %s\n", raw, tok.Name, strings.Join(tok.Machines, ","))
+		if tok.ExpiresAt != nil {
+			fmt.Printf("expires: %s\n", tok.ExpiresAt.Format(time.RFC3339))
+		}
+		if tok.Capabilities != "" {
+			fmt.Printf("capabilities: %s\n", tok.Capabilities)
+		} else {
+			fmt.Printf("capabilities: all\n")
+		}
+		fmt.Printf("\nThis token is shown once. The relay stores only its SHA-256 hash.\nSend it as: Authorization: Bearer %s\n", raw)
 		return nil
 	case "list":
 		fs := flag.NewFlagSet("token list", flag.ContinueOnError)
@@ -306,6 +346,161 @@ func machineCmd(args []string) error {
 		return nil
 	default:
 		return fmt.Errorf("unknown machine command %q", args[0])
+	}
+}
+
+func oauthCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("oauth requires code, client, or grant")
+	}
+	switch args[0] {
+	case "code":
+		fs := flag.NewFlagSet("oauth code", flag.ContinueOnError)
+		ttl := fs.Duration("ttl", 15*time.Minute, "code lifetime")
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		code, err := st.CreateApproval(*ttl)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("approval code: %s\nexpires in: %s\n\nType this code on the relay's approval page. It works once.\n", code, ttl.String())
+		return nil
+	case "client":
+		return oauthClientCmd(args[1:])
+	case "grant":
+		return oauthGrantCmd(args[1:])
+	default:
+		return fmt.Errorf("unknown oauth command %q", args[0])
+	}
+}
+
+func oauthClientCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("oauth client requires list or revoke")
+	}
+	switch args[0] {
+	case "list":
+		fs := flag.NewFlagSet("oauth client list", flag.ContinueOnError)
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		list, err := st.ListOAuthClients()
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("(no oauth clients)")
+			return nil
+		}
+		for _, c := range list {
+			state := "active"
+			if c.RevokedAt != nil {
+				state = "revoked"
+			}
+			fmt.Printf("%s\t%s\t%s\t%s\n", c.ID, state, c.Name, strings.Join(c.Redirects, ","))
+		}
+		return nil
+	case "revoke":
+		fs := flag.NewFlagSet("oauth client revoke", flag.ContinueOnError)
+		id := fs.String("id", "", "client id")
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == "" {
+			return fmt.Errorf("--id is required")
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		if err := st.RevokeOAuthClient(*id); err != nil {
+			return err
+		}
+		fmt.Printf("revoked client %s and its grants\n", *id)
+		return nil
+	default:
+		return fmt.Errorf("unknown oauth client command %q", args[0])
+	}
+}
+
+func oauthGrantCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("oauth grant requires list or revoke")
+	}
+	switch args[0] {
+	case "list":
+		fs := flag.NewFlagSet("oauth grant list", flag.ContinueOnError)
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		list, err := st.ListGrants()
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Println("(no oauth grants)")
+			return nil
+		}
+		for _, tok := range list {
+			state := "active"
+			if tok.RevokedAt != nil {
+				state = "revoked"
+			}
+			exp := ""
+			if tok.ExpiresAt != nil {
+				exp = tok.ExpiresAt.Format(time.RFC3339)
+			}
+			fmt.Printf("%s\t%s\t%s\t%s\texpires=%s\tcaps=%s\n", tok.ID, state, tok.ClientID, strings.Join(tok.Machines, ","), exp, tok.Capabilities)
+		}
+		return nil
+	case "revoke":
+		fs := flag.NewFlagSet("oauth grant revoke", flag.ContinueOnError)
+		id := fs.String("id", "", "access token id")
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *id == "" {
+			return fmt.Errorf("--id is required")
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		if err := st.RevokeGrant(*id); err != nil {
+			return err
+		}
+		fmt.Printf("revoked grant %s\n", *id)
+		return nil
+	default:
+		return fmt.Errorf("unknown oauth grant command %q", args[0])
 	}
 }
 

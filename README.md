@@ -11,11 +11,11 @@ One MCP URL for every computer you own. The relay stays up; each machine dials o
 
 ## What it is
 
-An MCP client (Cursor, Claude Code, or anything that speaks Streamable HTTP and can send a bearer token) talks to one relay. Each computer runs `fleet-agent`, which opens an outbound WebSocket. Nothing on the computer listens. There is no SSH port and no VPN.
+An MCP client talks to one relay. Each computer runs `fleet-agent`, which opens an outbound WebSocket. Nothing on the computer listens. There is no SSH port and no VPN.
 
 `fleet-relay` routes tool calls. SQLite holds machines, SHA-256 token hashes, enrollment codes, and job metadata. File contents and command output are not stored. Job output stays in a ring buffer on the agent.
 
-v0.1 authenticates clients with a static bearer token. ChatGPT and Claude web connectors that require OAuth are described in [docs/oauth.md](docs/oauth.md) and are not implemented. See [ROADMAP.md](ROADMAP.md).
+Clients that speak MCP OAuth connect with the flow in [Connect any MCP client](#connect-any-mcp-client). A static bearer token remains for clients that can only send a header. See [docs/oauth.md](docs/oauth.md).
 
 ## Architecture
 
@@ -96,46 +96,54 @@ Or pass `--tls-cert` and `--tls-key` to the relay. Agents and clients then use `
 
 Token and enrollment commands read the database file. They are not a network API.
 
-## Connect a client
+## Connect any MCP client
 
-Send `Authorization: Bearer flt_...` on every request to `{relay}/mcp`.
+Put the relay on HTTPS (`https://<host>/mcp`) before a browser or a hosted connector uses it. On the relay host, before you approve the browser prompt:
 
-### Cursor
+```bash
+fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
+```
 
-`~/.cursor/mcp.json` or the project `.cursor/mcp.json`:
+The code is shown once, expires in 15 minutes, and works once. The client adds the server URL. It receives `401` with `WWW-Authenticate` pointing at the protected-resource metadata, discovers this relay's authorization server, and opens `/authorize`. You type the code and tick what that client may do on each machine (`read`, `write`, `shell`, `git`, `transfer`). The relay then issues a one-hour access token and a rotating refresh token. Both are stored only as SHA-256.
+
+There is no client-specific code in the relay. Every client uses the same discovery, dynamic registration, PKCE S256, and resource parameter. Loopback redirect URIs (`http://127.0.0.1`, `http://localhost`, `http://[::1]`) may use any port.
+
+| Client | What you add |
+| --- | --- |
+| ChatGPT, Claude.ai | Custom connector / app URL `https://<host>/mcp`. The site opens the approval page. |
+| Claude Code | `claude mcp add --transport http fleet https://<host>/mcp`, then `/mcp` in the session (or `claude mcp login fleet`). |
+| OpenCode | `opencode mcp add fleet --url https://<host>/mcp`, then `opencode mcp auth fleet`. |
+| Pi | `pi mcp add fleet --url https://<host>/mcp`, then `pi mcp login fleet`. Pi uses dynamic registration when the server does not advertise client-id metadata documents. |
+| Gemini CLI | `gemini mcp add --transport http fleet https://<host>/mcp`. A 401 starts the browser flow. |
+| Codex CLI | `codex mcp add fleet --url https://<host>/mcp`, then `codex mcp login fleet`. |
+| Cursor | In `~/.cursor/mcp.json` or `.cursor/mcp.json`: `{"mcpServers":{"fleet":{"url":"https://<host>/mcp"}}}`. Cursor registers a public client and uses PKCE. |
+| Windsurf / Cascade | In the MCP config file: `{"mcpServers":{"fleet":{"serverUrl":"https://<host>/mcp"}}}`. Cascade supports OAuth on Streamable HTTP. |
+
+Commands above are the ones in each product's current docs: [Claude Code](https://code.claude.com/docs/en/mcp), [OpenCode](https://opencode.ai/docs/mcp-servers/), [Pi](https://docs.pi.dev/latest/mcp), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), [Codex](https://learn.chatgpt.com/docs/developer-commands), [Cursor](https://cursor.com/docs/mcp), [Windsurf](https://docs.devin.ai/windsurf/plugins/cascade/mcp). Turn on MFA on the ChatGPT or Claude account that holds the connector.
+
+VS Code's published MCP config requires `oauth.clientId` for its OAuth object, so a dynamically registered public client is not the documented path. Use a static bearer header instead.
+
+### Fallback: static bearer or mcp-remote
+
+```bash
+fleet-relay token create --name cursor --machines laptop --db ./data/fleet.db
+# optional: --ttl 24h, and --grant laptop=read,git to limit capabilities
+```
+
+Send `Authorization: Bearer flt_...` on `{relay}/mcp`. Omit `--grant` and the token can use every capability on its machines. `fleet-relay token revoke --name cursor` drops it on the next call.
+
+A client that only speaks stdio can bridge with `mcp-remote`:
 
 ```json
 {
   "mcpServers": {
     "fleet": {
-      "url": "http://127.0.0.1:8787/mcp",
-      "headers": {
-        "Authorization": "Bearer flt_..."
-      }
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://<host>/mcp", "--header", "Authorization: Bearer flt_..."]
     }
   }
 }
 ```
-
-### Claude Code
-
-```bash
-claude mcp add --transport http fleet http://127.0.0.1:8787/mcp \
-  --header "Authorization: Bearer flt_..."
-```
-
-### Claude Desktop
-
-If the desktop app accepts a remote MCP server with headers, use the same JSON as Cursor in `claude_desktop_config.json`:
-
-- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
-
-Connectors that cannot attach a bearer header need the OAuth flow in [docs/oauth.md](docs/oauth.md). That flow is not built yet.
-
-### ChatGPT
-
-The developer-mode connector expects OAuth 2.1, not a pasted token. It is not supported in v0.1. The design is [docs/oauth.md](docs/oauth.md).
 
 ## MCP tools
 
@@ -168,15 +176,18 @@ Paths and command working directories must resolve inside an allowed root. `run_
 
 | Command | Flags |
 | --- | --- |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--tls-cert`, `--tls-key` |
-| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--db` |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--public-url` (origin clients use), `--tls-cert`, `--tls-key` |
+| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer` (repeatable; omit for every capability), `--db` |
+| `oauth code` | `--ttl` (default `15m`), `--db` |
+| `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
+| `oauth grant list` / `oauth grant revoke` | `--db`; revoke takes `--id` (the access-token id) |
 | `token list` | `--db` |
 | `token revoke` | `--name`, `--db` |
 | `enroll create` | `--name`, `--ttl` (default `15m`), `--db` |
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
 
-HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential).
+HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
 A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every current and future machine. A revoked token name can be created again.
 
@@ -220,11 +231,18 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 | tool text returned to the client | 256 KiB |
 | job log ring | 256 KiB or 2000 lines |
 | heartbeat | every 15s, connection dropped after 45s of silence |
-| enrollment attempts | 30 per minute per source IP |
+| enrollment and OAuth attempts | 30 per minute per source IP, counted separately |
+| OAuth access token | 1 hour |
+| OAuth refresh token | 30 days, rotated on use; reuse revokes the family |
+| authorization code | 10 minutes, single use |
+| approval code | 15 minutes, single use |
 
 ## Security
 
-- Client tokens (`flt_`) and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
+- Client tokens (`flt_`), refresh tokens (`frt_`), client secrets (`fcs_`), and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
+- OAuth access tokens are bound to the MCP resource URL. Static bearer tokens have no audience and no expiry unless `--ttl` is set. An empty capability grant means every capability; a stored grant is enforced per machine on each tool.
+- Redirect URIs registered by a client must be `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. Loopback ports may differ from the registered URI. The approval page accepts only a one-time code from `fleet-relay oauth code`.
+- Turn on MFA for the ChatGPT or Claude account that is allowed to open the approval page. The relay has one operator, not an account system.
 - `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
 - A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
 - On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
@@ -238,7 +256,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): OAuth, Playwright, macOS Computer Use, P2P transfer, fan-out, proxying other MCP servers, a web dashboard.
+[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a web dashboard, and the items queued after OAuth.
 
 ## Contributing
 

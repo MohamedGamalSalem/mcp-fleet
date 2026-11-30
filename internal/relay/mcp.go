@@ -115,7 +115,7 @@ type runIn struct {
 }
 
 func (s *Server) toolRunCommand(ctx context.Context, req *mcp.CallToolRequest, in runIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapShell); err != nil {
 		return nil, nil, err
 	}
 	wait := time.Duration(in.TimeoutSec) * time.Second
@@ -146,7 +146,7 @@ type readIn struct {
 }
 
 func (s *Server) toolReadFile(ctx context.Context, req *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapRead); err != nil {
 		return nil, nil, err
 	}
 	args := map[string]any{"path": in.Path}
@@ -166,7 +166,7 @@ type writeIn struct {
 }
 
 func (s *Server) toolWriteFile(ctx context.Context, req *mcp.CallToolRequest, in writeIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapWrite); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "write_file", map[string]any{
@@ -183,7 +183,7 @@ type editIn struct {
 }
 
 func (s *Server) toolEditFile(ctx context.Context, req *mcp.CallToolRequest, in editIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapWrite); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "edit_file", map[string]any{
@@ -199,7 +199,7 @@ type dirIn struct {
 }
 
 func (s *Server) toolListDir(ctx context.Context, req *mcp.CallToolRequest, in dirIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapRead); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "list_dir", map[string]any{"path": in.Path}, time.Minute)
@@ -213,7 +213,7 @@ type searchIn struct {
 }
 
 func (s *Server) toolSearch(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapRead); err != nil {
 		return nil, nil, err
 	}
 	args := map[string]any{"path": in.Path, "pattern": in.Pattern}
@@ -235,14 +235,14 @@ type gitDiffIn struct {
 }
 
 func (s *Server) toolGitStatus(ctx context.Context, req *mcp.CallToolRequest, in gitPathIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapGit); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "git_status", map[string]any{"path": in.Path}, time.Minute)
 }
 
 func (s *Server) toolGitDiff(ctx context.Context, req *mcp.CallToolRequest, in gitDiffIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapGit); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "git_diff", map[string]any{
@@ -260,7 +260,7 @@ type jobStartIn struct {
 }
 
 func (s *Server) toolStartJob(ctx context.Context, req *mcp.CallToolRequest, in jobStartIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.Machine); err != nil {
+	if err := s.authorize(ctx, req, in.Machine, CapShell); err != nil {
 		return nil, nil, err
 	}
 	if err := s.ensureActive(in.Machine); err != nil {
@@ -372,7 +372,7 @@ func (s *Server) jobFor(ctx context.Context, req *mcp.CallToolRequest, id string
 	if err != nil {
 		return store.Job{}, err
 	}
-	if err := s.authorize(ctx, req, job.Machine); err != nil {
+	if err := s.authorize(ctx, req, job.Machine, CapShell); err != nil {
 		return store.Job{}, err
 	}
 	return job, nil

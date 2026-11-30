@@ -23,9 +23,12 @@ var (
 	ErrRevoked      = errors.New("revoked")
 	ErrNotFound     = errors.New("not found")
 	ErrExpired      = errors.New("enrollment code expired")
+	ErrTokenExpired = errors.New("token expired")
 	ErrUsed         = errors.New("enrollment code already used")
 	ErrExists       = errors.New("already exists")
 	ErrBadName      = errors.New("invalid name")
+	ErrInvalidGrant = errors.New("invalid grant")
+	ErrReused       = errors.New("refresh token reuse")
 )
 
 var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
@@ -48,6 +51,8 @@ type Machine struct {
 }
 
 // Token is an AI-client credential record. The bearer token itself is not loaded.
+// Resource is empty for a static token. An OAuth access token stores the MCP
+// resource indicator it was issued for. ClientID is empty for a static token.
 type Token struct {
 	ID        string
 	Name      string
@@ -55,6 +60,11 @@ type Token struct {
 	CreatedAt time.Time
 	RevokedAt *time.Time
 	LastUsed  *time.Time
+	ExpiresAt *time.Time
+	Resource  string
+	ClientID  string
+	// Capabilities is JSON object machine -> caps. Empty means every capability.
+	Capabilities string
 }
 
 // Job is relay-side metadata for a command running on an agent.
@@ -129,59 +139,37 @@ func (s *Store) migrate() error {
 	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
 		return err
 	}
-	if v == 1 {
+	switch v {
+	case 0:
+		if _, err := s.db.Exec(schemaV2); err != nil {
+			return err
+		}
+		_, err := s.db.Exec(`PRAGMA user_version = 2`)
+		return err
+	case 1:
+		return s.migrateV1ToV2()
+	case 2:
 		return nil
-	}
-	if v != 0 {
+	default:
 		return fmt.Errorf("unsupported database version %d", v)
 	}
-	schema := `
-CREATE TABLE machines (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  hostname TEXT NOT NULL DEFAULT '',
-  os TEXT NOT NULL DEFAULT '',
-  arch TEXT NOT NULL DEFAULT '',
-  credential_hash BLOB NOT NULL,
-  created_at INTEGER NOT NULL,
-  last_seen_at INTEGER,
-  revoked_at INTEGER
-);
-CREATE TABLE enrollment_codes (
-  id TEXT PRIMARY KEY,
-  code_hash BLOB NOT NULL UNIQUE,
-  machine_name TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
-  used_at INTEGER
-);
-CREATE TABLE tokens (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  token_hash BLOB NOT NULL UNIQUE,
-  machines TEXT NOT NULL,
-  created_at INTEGER NOT NULL,
-  revoked_at INTEGER,
-  last_used_at INTEGER
-);
-CREATE UNIQUE INDEX idx_tokens_name_active ON tokens(name) WHERE revoked_at IS NULL;
-CREATE TABLE jobs (
-  id TEXT PRIMARY KEY,
-  machine_name TEXT NOT NULL,
-  command TEXT NOT NULL,
-  status TEXT NOT NULL,
-  exit_code INTEGER,
-  error TEXT NOT NULL DEFAULT '',
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL,
-  finished_at INTEGER
-);
-`
-	if _, err := s.db.Exec(schema); err != nil {
-		return err
+}
+
+func (s *Store) migrateV1ToV2() error {
+	stmts := []string{
+		`ALTER TABLE tokens ADD COLUMN expires_at INTEGER`,
+		`ALTER TABLE tokens ADD COLUMN resource TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE tokens ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE tokens ADD COLUMN capabilities TEXT NOT NULL DEFAULT ''`,
+		oauthTables,
+		`PRAGMA user_version = 2`,
 	}
-	_, err := s.db.Exec(`PRAGMA user_version = 1`)
-	return err
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nowMS() int64 { return time.Now().UnixMilli() }
@@ -417,27 +405,35 @@ func (s *Store) RevokeMachine(name string) error {
 
 // CreateToken issues a client bearer token scoped to machines.
 // A machine entry of "*" allows every current and future machine.
-// The raw token is returned once and is not stored.
+// The raw token is returned once and is not stored. It does not expire.
 func (s *Store) CreateToken(name string, machines []string) (string, Token, error) {
+	return s.CreateTokenTTL(name, machines, 0)
+}
+
+// CreateTokenTTL is CreateToken with an optional lifetime.
+// A non-positive ttl means the token does not expire.
+// CreateTokenGrants is CreateTokenTTL plus a capability map.
+// capsJSON empty grants every capability. Otherwise it is a JSON object of
+// machine name to capability names (read, write, shell, git, transfer).
+func (s *Store) CreateTokenGrants(name string, machines []string, ttl time.Duration, capsJSON string) (string, Token, error) {
+	raw, tok, err := s.createToken(name, machines, ttl, capsJSON)
+	return raw, tok, err
+}
+
+func (s *Store) CreateTokenTTL(name string, machines []string, ttl time.Duration) (string, Token, error) {
+	return s.createToken(name, machines, ttl, "")
+}
+
+func (s *Store) createToken(name string, machines []string, ttl time.Duration, capsJSON string) (string, Token, error) {
 	if !ValidName(name) {
 		return "", Token{}, ErrBadName
 	}
-	if len(machines) == 0 {
-		return "", Token{}, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	if ttl < 0 {
+		return "", Token{}, fmt.Errorf("%w: ttl must not be negative", ErrBadName)
 	}
-	clean := make([]string, 0, len(machines))
-	for _, m := range machines {
-		m = strings.TrimSpace(m)
-		if m == "" {
-			continue
-		}
-		if m != "*" && !ValidName(m) {
-			return "", Token{}, fmt.Errorf("%w: %s", ErrBadName, m)
-		}
-		clean = append(clean, m)
-	}
-	if len(clean) == 0 {
-		return "", Token{}, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	clean, err := cleanMachines(machines)
+	if err != nil {
+		return "", Token{}, err
 	}
 	raw, sum, err := auth.NewSecret("flt_")
 	if err != nil {
@@ -448,14 +444,21 @@ func (s *Store) CreateToken(name string, machines []string) (string, Token, erro
 		return "", Token{}, err
 	}
 	tok := Token{
-		ID:        NewID("tok_"),
-		Name:      name,
-		Machines:  clean,
-		CreatedAt: time.Now(),
+		ID:           NewID("tok_"),
+		Name:         name,
+		Machines:     clean,
+		CreatedAt:    time.Now(),
+		Capabilities: capsJSON,
+	}
+	var expires any
+	if ttl > 0 {
+		exp := time.Now().Add(ttl)
+		tok.ExpiresAt = &exp
+		expires = exp.UnixMilli()
 	}
 	_, err = s.db.Exec(
-		`INSERT INTO tokens (id, name, token_hash, machines, created_at) VALUES (?, ?, ?, ?, ?)`,
-		tok.ID, tok.Name, sum, string(body), tok.CreatedAt.UnixMilli(),
+		`INSERT INTO tokens (id, name, token_hash, machines, created_at, expires_at, capabilities) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, sum, string(body), tok.CreatedAt.UnixMilli(), expires, tok.Capabilities,
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -466,9 +469,30 @@ func (s *Store) CreateToken(name string, machines []string) (string, Token, erro
 	return raw, tok, nil
 }
 
+func cleanMachines(machines []string) ([]string, error) {
+	if len(machines) == 0 {
+		return nil, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	}
+	clean := make([]string, 0, len(machines))
+	for _, m := range machines {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			continue
+		}
+		if m != "*" && !ValidName(m) {
+			return nil, fmt.Errorf("%w: %s", ErrBadName, m)
+		}
+		clean = append(clean, m)
+	}
+	if len(clean) == 0 {
+		return nil, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	}
+	return clean, nil
+}
+
 // ListTokens returns token records. Hashes are not included.
 func (s *Store) ListTokens() ([]Token, error) {
-	rows, err := s.db.Query(`SELECT id, name, machines, created_at, revoked_at, last_used_at FROM tokens ORDER BY created_at`)
+	rows, err := s.db.Query(`SELECT id, name, machines, created_at, revoked_at, last_used_at, expires_at, resource, client_id, capabilities FROM tokens ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -488,8 +512,8 @@ func scanToken(scan func(dest ...any) error) (Token, error) {
 	var tok Token
 	var machines string
 	var created int64
-	var revoked, used sql.NullInt64
-	if err := scan(&tok.ID, &tok.Name, &machines, &created, &revoked, &used); err != nil {
+	var revoked, used, expires sql.NullInt64
+	if err := scan(&tok.ID, &tok.Name, &machines, &created, &revoked, &used, &expires, &tok.Resource, &tok.ClientID, &tok.Capabilities); err != nil {
 		return Token{}, err
 	}
 	if err := json.Unmarshal([]byte(machines), &tok.Machines); err != nil {
@@ -498,6 +522,7 @@ func scanToken(scan func(dest ...any) error) (Token, error) {
 	tok.CreatedAt = time.UnixMilli(created)
 	tok.RevokedAt = timePtr(revoked)
 	tok.LastUsed = timePtr(used)
+	tok.ExpiresAt = timePtr(expires)
 	return tok, nil
 }
 
@@ -524,14 +549,14 @@ func (s *Store) AuthenticateToken(raw string) (Token, error) {
 		return Token{}, ErrUnauthorized
 	}
 	sum := auth.HashSecret(raw)
-	var id, name, machines string
+	var id, name, machines, resource, clientID, capabilities string
 	var hash []byte
 	var created int64
-	var revoked, used sql.NullInt64
+	var revoked, used, expires sql.NullInt64
 	err := s.db.QueryRow(
-		`SELECT id, name, token_hash, machines, created_at, revoked_at, last_used_at FROM tokens WHERE token_hash = ?`,
+		`SELECT id, name, token_hash, machines, created_at, revoked_at, last_used_at, expires_at, resource, client_id, capabilities FROM tokens WHERE token_hash = ?`,
 		sum,
-	).Scan(&id, &name, &hash, &machines, &created, &revoked, &used)
+	).Scan(&id, &name, &hash, &machines, &created, &revoked, &used, &expires, &resource, &clientID, &capabilities)
 	if errors.Is(err, sql.ErrNoRows) {
 		auth.SecretEqual(sum, dummyHash)
 		return Token{}, ErrUnauthorized
@@ -545,6 +570,9 @@ func (s *Store) AuthenticateToken(raw string) (Token, error) {
 	if revoked.Valid {
 		return Token{}, ErrRevoked
 	}
+	if expires.Valid && time.Now().After(time.UnixMilli(expires.Int64)) {
+		return Token{}, ErrTokenExpired
+	}
 	if _, err := s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, nowMS(), id); err != nil {
 		return Token{}, err
 	}
@@ -553,11 +581,15 @@ func (s *Store) AuthenticateToken(raw string) (Token, error) {
 		return Token{}, err
 	}
 	return Token{
-		ID:        id,
-		Name:      name,
-		Machines:  list,
-		CreatedAt: time.UnixMilli(created),
-		LastUsed:  timePtr(used),
+		ID:           id,
+		Name:         name,
+		Machines:     list,
+		CreatedAt:    time.UnixMilli(created),
+		LastUsed:     timePtr(used),
+		ExpiresAt:    timePtr(expires),
+		Resource:     resource,
+		ClientID:     clientID,
+		Capabilities: capabilities,
 	}, nil
 }
 

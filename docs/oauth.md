@@ -1,48 +1,67 @@
-# OAuth for remote MCP clients
+# OAuth for MCP clients
 
-v0.1 authenticates AI clients with a bearer token created on the relay host:
+The relay is the MCP resource server and its own OAuth 2.1 authorization server. Every spec-compliant client uses the same flow. There is no per-client branch in the server.
 
-```bash
-fleet-relay token create --name claude --machines mac-mini,pc
+Static bearer tokens stay for clients that can only send a header. They are rows in the same `tokens` table.
+
+## Discovery
+
+A call to `/mcp` without a bearer token returns `401` and:
+
+```text
+WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/mcp"
 ```
 
-The client sends `Authorization: Bearer flt_...` on every request to `/mcp`. That is enough for Cursor, Claude Code, and any other MCP client that can attach a static header.
-
-ChatGPT developer-mode connectors and the Claude web connector expect an OAuth 2.1 authorization server instead of a pasted token. That flow is not implemented in v0.1. This note is the design for it.
-
-## What the next version adds
-
-The relay becomes both the MCP resource server and a single-tenant authorization server. There is no third-party identity provider in the first cut: the person who runs the relay approves clients on a page served by the relay itself.
-
-Endpoints, following the MCP authorization spec, OAuth 2.1, and RFC 9728:
-
-| Method | Path | Purpose |
+| Method | Path | Role |
 | --- | --- | --- |
-| GET | `/.well-known/oauth-protected-resource` | Resource metadata. Points clients at this relay's authorization server and advertises the `fleet` scope. |
-| GET | `/.well-known/oauth-authorization-server` | Authorization-server metadata. |
-| GET | `/authorize` | Consent page. The operator picks the machine allow-list for this client. |
-| POST | `/token` | Authorization-code exchange with PKCE (`S256`). |
-| POST | `/register` | Optional dynamic client registration for connectors that require it. |
+| GET | `/.well-known/oauth-protected-resource` and `.../mcp` | RFC 9728 protected resource metadata. `resource` is `<origin>/mcp`. `authorization_servers` is the relay origin. |
+| GET | `/.well-known/oauth-authorization-server` | RFC 8414 metadata. PKCE `S256` only. Grants `authorization_code` and `refresh_token`. |
+| POST | `/register` | RFC 7591 dynamic client registration. |
+| GET | `/authorize` | Approval page. |
+| POST | `/token` | Code exchange and refresh. |
+| POST | `/revoke` | RFC 7009. Unknown tokens still return 200. |
 
-The Go SDK already wraps `/mcp` with `auth.RequireBearerToken`. v0.2 sets `ResourceMetadataURL` so a client that arrives without a token receives `401` and `WWW-Authenticate` with the metadata URL, which is how ChatGPT and Claude discover the authorization server.
+Set `--public-url https://fleet.example.com` when a reverse proxy terminates TLS. That origin is the issuer and the resource audience. Without it, the relay uses the request host, and `X-Forwarded-Proto` / `X-Forwarded-Host` only when the peer is loopback.
 
-## How a token is born
+## What the operator does
 
-1. The connector opens `/authorize` with PKCE `code_challenge` and a redirect URI.
-2. The operator confirms the client name and ticks the machines it may use. The page is reachable only from a loopback redirect or behind the same basic password set in the relay config. It is not a multi-user account system.
-3. The relay stores the authorization code hashed, short-lived, single-use.
-4. The connector posts the code and `code_verifier` to `/token`.
-5. The relay inserts a row in the existing `tokens` table: SHA-256 of the access token, the machine allow-list chosen on the consent page, and an expiry. The raw token is returned once and is not stored.
-6. Refresh tokens, if issued, are stored the same way (hash only) and rotate on use.
+```bash
+fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
+```
 
-Tool calls keep using the v0.1 path. `AuthenticateToken` already rejects a revoked or unknown hash, and the machine allow-list is the same `machines` column. Revoking an OAuth client is `fleet-relay token revoke`.
+The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and ticks capabilities per machine:
 
-## What stays out of the first OAuth cut
+| Capability | Tools |
+| --- | --- |
+| `read` | `read_file`, `list_dir`, `search_files` |
+| `write` | `write_file`, `edit_file` |
+| `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job` |
+| `git` | `git_status`, `git_diff` |
+| `transfer` | `transfer_file` on that machine |
 
-- Multiple human accounts. One self-hosted relay has one operator.
-- Proxying a third-party MCP server's own OAuth dance. That is a later roadmap item: the relay would hold the upstream grant and expose the upstream tools beside the machine tools.
-- Sending file contents or command output to the authorization server. OAuth state is names, hashes, and the allow-list. Workload bytes stay on the agent path described in the README.
+`list_machines` needs no capability. A static token created without `--grant` still has every capability. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` drops the client and every grant it issued.
 
-## Why bearer tokens remain
+## What the client does
 
-Static tokens are the right fit for a terminal, a CI job, or Cursor's `headers` block. OAuth does not replace them. Both kinds of credential are rows in `tokens`, compared by hash, and scoped to machines.
+1. Register with `token_endpoint_auth_method=none` (the default here) or `client_secret_basic` / `client_secret_post`. Public clients get no secret. PKCE S256 is required either way.
+2. Open `/authorize` with `response_type=code`, `code_challenge_method=S256`, and `resource` set to the MCP URL (RFC 8707).
+3. Exchange the code at `/token` with the same `redirect_uri`, `resource`, and `code_verifier`.
+4. Send `Authorization: Bearer flt_...` to `/mcp`. The token expires in one hour and is bound to that resource URL.
+5. Refresh with `grant_type=refresh_token`. The refresh token rotates. Presenting a used refresh token revokes the whole family.
+
+Redirect URIs must match a registered URI. `https` is exact. `http` is allowed only for `localhost`, `127.0.0.1`, and `[::1]`, and the port may differ (RFC 8252). The authorization response includes `iss` (RFC 9207).
+
+Authorization, token, registration, and revocation are limited to 30 requests a minute per source IP.
+
+## Clients
+
+The commands are in the README section [Connect any MCP client](../README.md#connect-any-mcp-client). ChatGPT, Claude.ai, Claude Code, OpenCode, Pi, Gemini CLI, Codex, and Cursor use this flow. VS Code's documented OAuth object requires a pre-registered `oauth.clientId`, so that editor uses a static bearer token. A stdio-only client can use `mcp-remote` with the same bearer header.
+
+Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page.
+
+## Out of this cut
+
+- More than one human account.
+- Client ID metadata documents. Clients that prefer them fall back to dynamic registration because this server does not advertise the document method.
+- Proxying another MCP server's OAuth. That stays on the roadmap.
+- The approval page does not see file contents or command output.
