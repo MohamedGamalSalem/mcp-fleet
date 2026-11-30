@@ -212,6 +212,7 @@ if [[ "$ready" != "1" ]]; then
 fi
 curl -fsS --cacert "$CA" https://localhost:8443/.well-known/oauth-authorization-server | grep -q '"code_challenge_methods_supported"'
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
+grep -q 'enrollment code:' "$LOG/compose-enroll.txt"
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
 WEB_CODE=$(sed -n 's/^approval code: //p' "$LOG/compose-approval.txt")
 echo "== fake web connector =="

@@ -198,12 +198,11 @@ func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Value
 		const code = document.querySelector('input[name="code"]');
 		if (!code) return "missing code field";
 		code.value = %q;
-		let saw = false;
-		document.querySelectorAll('input[name="grant"]').forEach((el) => {
-			el.checked = el.value === %q;
-			if (el.value === %q) saw = true;
-		});
-		if (!saw) return "missing grant checkbox";
+		const grants = Array.from(document.querySelectorAll('input[name="grant"]'));
+		const values = grants.map((el) => el.value);
+		const want = values.includes(%q) ? %q : (values.find((v) => v.endsWith(":read")) || "");
+		if (!want) return "missing grant checkbox: " + values.join(",");
+		grants.forEach((el) => { el.checked = el.value === want; });
 		document.querySelector("form").submit();
 		return "submitted";
 	})()`, approval, keep, keep)
