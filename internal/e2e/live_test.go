@@ -135,6 +135,15 @@ func TestLiveToolsAndOAuth(t *testing.T) {
 	if _, err := callErr(ctx, s2, "write_file", map[string]any{"machine": "laptop", "path": filepath.Join(laptop, ".ssh", "id_rsa"), "content": "nope"}); err == nil {
 		t.Fatal("denylist allowed a write")
 	}
+	for _, cmd := range []string{"sudo -n true", "shutdown -h now", "echo hi && reboot"} {
+		msg, err := callErr(ctx, s2, "run_command", map[string]any{"machine": "laptop", "command": cmd, "cwd": laptop})
+		if err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+			t.Fatalf("policy %s: %v %s", cmd, err, msg)
+		}
+	}
+	if _, err := callErr(ctx, s2, "start_job", map[string]any{"machine": "laptop", "command": "sudo id", "cwd": laptop}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+		t.Fatalf("start_job sudo: %v", err)
+	}
 
 	oauthFlow(t, base, approval)
 

@@ -157,6 +157,9 @@ func (e *Executor) cwd(path string) (string, error) {
 }
 
 func (e *Executor) runCommand(ctx context.Context, command, cwd string, timeoutSec int, env map[string]string) (string, error) {
+	if err := CheckCommand(command); err != nil {
+		return "", err
+	}
 	if err := e.gate(ctx, "run_command", command); err != nil {
 		return "", err
 	}

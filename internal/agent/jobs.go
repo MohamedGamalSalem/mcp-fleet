@@ -50,6 +50,9 @@ func (j *Jobs) Start(spec protocol.JobStart, cwd string, env []string, onEvent f
 	if spec.ID == "" {
 		return fmt.Errorf("job id is required")
 	}
+	if err := CheckCommand(spec.Command); err != nil {
+		return err
+	}
 	parent, cancel := context.WithCancel(context.Background())
 	ctx := parent
 	stop := func() {}

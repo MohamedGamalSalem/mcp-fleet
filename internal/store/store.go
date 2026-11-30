@@ -1,6 +1,6 @@
 // Package store is the relay's SQLite state: machines, enrollment codes,
-// client tokens, and job metadata. It does not store file contents or
-// command output.
+// client tokens, job metadata, and a redacted audit log. It does not store
+// file contents or command output.
 package store
 
 import (
@@ -141,14 +141,19 @@ func (s *Store) migrate() error {
 	}
 	switch v {
 	case 0:
-		if _, err := s.db.Exec(schemaV2); err != nil {
+		if _, err := s.db.Exec(schemaV2 + auditTables); err != nil {
 			return err
 		}
-		_, err := s.db.Exec(`PRAGMA user_version = 2`)
+		_, err := s.db.Exec(`PRAGMA user_version = 3`)
 		return err
 	case 1:
-		return s.migrateV1ToV2()
+		if err := s.migrateV1ToV2(); err != nil {
+			return err
+		}
+		return s.migrateV2ToV3()
 	case 2:
+		return s.migrateV2ToV3()
+	case 3:
 		return nil
 	default:
 		return fmt.Errorf("unsupported database version %d", v)
@@ -170,6 +175,14 @@ func (s *Store) migrateV1ToV2() error {
 		}
 	}
 	return nil
+}
+
+func (s *Store) migrateV2ToV3() error {
+	if _, err := s.db.Exec(auditTables); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`PRAGMA user_version = 3`)
+	return err
 }
 
 func nowMS() int64 { return time.Now().UnixMilli() }

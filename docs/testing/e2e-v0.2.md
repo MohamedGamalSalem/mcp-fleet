@@ -11,6 +11,8 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | Every tool, 20MB `transfer_file`, job survives client disconnect | Pass |
 | OAuth: DCR public client, PKCE S256, loopback redirect on a different port, approval code, `read` grant, refresh rotation, reuse revokes the family, `/revoke` | Pass |
 | Scoped token, traversal, symlink escape, denylist | Pass |
+| Command policy: `sudo`, `shutdown`, `reboot`, and `start_job` with `sudo` | Pass (`blocked by policy`). `echo sudo` still runs. |
+| Audit log | Pass. `fleet-relay audit list` recorded `run_command` and `write_file`, included the policy denial, and did not contain the file body or the bearer token. |
 | Duplicate live agent | Pass (`already connected`) |
 | Offline machine after SIGTERM | Pass (`offline`) |
 | SIGTERM kills the job child and the relay status is `cancelled` | Pass |
@@ -28,6 +30,6 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 bash scripts/e2e.sh
 ```
 
-The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. It then revokes the narrow token and drives `npx mcp-remote`.
+The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. That test includes the command-policy denials (`sudo`, `shutdown`, `reboot`, and `start_job` with `sudo`). The script then reads `fleet-relay audit list` and checks that `run_command` and `write_file` were recorded, that the policy denial is in the log, and that the file body and the bearer token are not. It revokes the narrow token and drives `npx mcp-remote`.
 
 The Docker half publishes the relay on `127.0.0.1:8787` with `--public-url https://localhost:8443`. Caddy terminates TLS for that origin and for `https://chatgpt.example:8444`, which proxies to the fake connector's callback. `scripts/fake-web-client` is the hosted-client stand-in: Chrome submits the real approval form, then the official Go SDK and the MCP Inspector call the relay.

@@ -241,6 +241,59 @@ func TestRelayAndAgentThroughMCP(t *testing.T) {
 		}
 	})
 
+	t.Run("policy", func(t *testing.T) {
+		for _, cmd := range []string{"sudo -n true", "shutdown -h now", "echo hi && reboot"} {
+			msg, err := callErr(t, session, "run_command", map[string]any{
+				"machine": "box",
+				"command": cmd,
+				"cwd":     boxRoot,
+			})
+			if err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+				t.Fatalf("%s: %v %s", cmd, err, msg)
+			}
+		}
+		if _, err := callErr(t, session, "start_job", map[string]any{
+			"machine": "box",
+			"command": "sudo id",
+			"cwd":     boxRoot,
+		}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+			t.Fatalf("start_job sudo: %v", err)
+		}
+		out := callOK(t, session, "run_command", map[string]any{
+			"machine": "box",
+			"command": "echo sudo",
+			"cwd":     boxRoot,
+		})
+		if !strings.Contains(out, "sudo") {
+			t.Fatalf("echo sudo: %s", out)
+		}
+	})
+
+	t.Run("audit", func(t *testing.T) {
+		rows, err := st.ListAudit(store.AuditFilter{Limit: 200})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var sawWrite, sawCommand, sawBlock bool
+		for _, row := range rows {
+			if strings.Contains(row.Args, "alpha beta") || strings.Contains(row.Args, "alpha gamma") || strings.Contains(row.Args, raw) {
+				t.Fatalf("audit stored a secret or file body: %s", row.Args)
+			}
+			if row.Tool == "write_file" && row.OK && row.TokenName == "cursor" && strings.Contains(row.Args, "[redacted]") {
+				sawWrite = true
+			}
+			if row.Tool == "run_command" && row.OK && row.Machine == "box" && row.TokenName == "cursor" {
+				sawCommand = true
+			}
+			if row.Tool == "run_command" && !row.OK && strings.Contains(row.Error, "blocked by policy") {
+				sawBlock = true
+			}
+		}
+		if !sawWrite || !sawCommand || !sawBlock {
+			t.Fatalf("audit write=%v command=%v block=%v rows=%d", sawWrite, sawCommand, sawBlock, len(rows))
+		}
+	})
+
 	t.Run("revoke", func(t *testing.T) {
 		if err := st.RevokeToken("cursor"); err != nil {
 			t.Fatal(err)

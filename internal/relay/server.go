@@ -51,6 +51,7 @@ func New(st *store.Store, log *slog.Logger) *Server {
 		Version: version.Version,
 	}, nil)
 	s.registerTools()
+	s.mcp.AddReceivingMiddleware(s.auditMiddleware)
 	return s
 }
 
