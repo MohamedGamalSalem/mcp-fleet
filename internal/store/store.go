@@ -1,0 +1,615 @@
+// Package store is the relay's SQLite state: machines, enrollment codes,
+// client tokens, and job metadata. It does not store file contents or
+// command output.
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/auth"
+	_ "modernc.org/sqlite"
+)
+
+var (
+	ErrUnauthorized = errors.New("unauthorized")
+	ErrRevoked      = errors.New("revoked")
+	ErrNotFound     = errors.New("not found")
+	ErrExpired      = errors.New("enrollment code expired")
+	ErrUsed         = errors.New("enrollment code already used")
+	ErrExists       = errors.New("already exists")
+	ErrBadName      = errors.New("invalid name")
+)
+
+var nameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+
+// ValidName reports whether name can be a machine or token name.
+func ValidName(name string) bool {
+	return nameRe.MatchString(name)
+}
+
+// Machine is a registered computer. The credential itself is not loaded.
+type Machine struct {
+	ID        string
+	Name      string
+	Hostname  string
+	OS        string
+	Arch      string
+	CreatedAt time.Time
+	LastSeen  *time.Time
+	RevokedAt *time.Time
+}
+
+// Token is an AI-client credential record. The bearer token itself is not loaded.
+type Token struct {
+	ID        string
+	Name      string
+	Machines  []string
+	CreatedAt time.Time
+	RevokedAt *time.Time
+	LastUsed  *time.Time
+}
+
+// Job is relay-side metadata for a command running on an agent.
+type Job struct {
+	ID         string
+	Machine    string
+	Command    string
+	Status     string
+	ExitCode   *int
+	Error      string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	FinishedAt *time.Time
+}
+
+// Store is a process-local SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open creates parent directories and the schema.
+func Open(path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA journal_mode = WAL`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys = ON`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v == 1 {
+		return nil
+	}
+	if v != 0 {
+		return fmt.Errorf("unsupported database version %d", v)
+	}
+	schema := `
+CREATE TABLE machines (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  hostname TEXT NOT NULL DEFAULT '',
+  os TEXT NOT NULL DEFAULT '',
+  arch TEXT NOT NULL DEFAULT '',
+  credential_hash BLOB NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  revoked_at INTEGER
+);
+CREATE TABLE enrollment_codes (
+  id TEXT PRIMARY KEY,
+  code_hash BLOB NOT NULL UNIQUE,
+  machine_name TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE TABLE tokens (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash BLOB NOT NULL UNIQUE,
+  machines TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  revoked_at INTEGER,
+  last_used_at INTEGER
+);
+CREATE UNIQUE INDEX idx_tokens_name_active ON tokens(name) WHERE revoked_at IS NULL;
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  machine_name TEXT NOT NULL,
+  command TEXT NOT NULL,
+  status TEXT NOT NULL,
+  exit_code INTEGER,
+  error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+`
+	if _, err := s.db.Exec(schema); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`PRAGMA user_version = 1`)
+	return err
+}
+
+func nowMS() int64 { return time.Now().UnixMilli() }
+
+func timePtr(ms sql.NullInt64) *time.Time {
+	if !ms.Valid {
+		return nil
+	}
+	t := time.UnixMilli(ms.Int64)
+	return &t
+}
+
+// CreateEnrollment issues a one-time code bound to machineName.
+// ttl may be negative to create an already-expired code (tests).
+func (s *Store) CreateEnrollment(machineName string, ttl time.Duration) (string, error) {
+	if !ValidName(machineName) {
+		return "", ErrBadName
+	}
+	if ttl == 0 {
+		ttl = 15 * time.Minute
+	}
+	display, sum, err := auth.NewEnrollmentCode()
+	if err != nil {
+		return "", err
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO enrollment_codes (id, code_hash, machine_name, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		NewID("enr_"), sum, machineName, nowMS(), time.Now().Add(ttl).UnixMilli(),
+	)
+	if err != nil {
+		return "", err
+	}
+	return display, nil
+}
+
+// Enroll consumes code and returns a new machine credential.
+// name must match the name bound to the code. A revoked machine with the
+// same name is reactivated with the new credential.
+func (s *Store) Enroll(code, name, hostname, osName, arch string) (machineID, credential string, err error) {
+	if !ValidName(name) {
+		return "", "", ErrBadName
+	}
+	sum := auth.HashSecret(auth.NormalizeCode(code))
+	tx, err := s.db.Begin()
+	if err != nil {
+		return "", "", err
+	}
+	defer tx.Rollback()
+
+	var codeID, bound string
+	var codeHash []byte
+	var expires int64
+	var used sql.NullInt64
+	err = tx.QueryRow(
+		`SELECT id, code_hash, machine_name, expires_at, used_at FROM enrollment_codes WHERE code_hash = ?`,
+		sum,
+	).Scan(&codeID, &codeHash, &bound, &expires, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		auth.SecretEqual(sum, sum)
+		return "", "", ErrUnauthorized
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if !auth.SecretEqual(codeHash, sum) {
+		return "", "", ErrUnauthorized
+	}
+	if used.Valid {
+		return "", "", ErrUsed
+	}
+	if time.Now().After(time.UnixMilli(expires)) {
+		return "", "", ErrExpired
+	}
+	if bound != name {
+		return "", "", fmt.Errorf("%w: code is for %s", ErrBadName, bound)
+	}
+
+	raw, credHash, err := auth.NewSecret("fmc_")
+	if err != nil {
+		return "", "", err
+	}
+
+	var existingID string
+	var revoked sql.NullInt64
+	err = tx.QueryRow(`SELECT id, revoked_at FROM machines WHERE name = ?`, name).Scan(&existingID, &revoked)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		existingID = NewID("mch_")
+		_, err = tx.Exec(
+			`INSERT INTO machines (id, name, hostname, os, arch, credential_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			existingID, name, hostname, osName, arch, credHash, nowMS(),
+		)
+	case err != nil:
+		return "", "", err
+	default:
+		if !revoked.Valid {
+			return "", "", ErrExists
+		}
+		_, err = tx.Exec(
+			`UPDATE machines SET credential_hash = ?, hostname = ?, os = ?, arch = ?, revoked_at = NULL WHERE id = ?`,
+			credHash, hostname, osName, arch, existingID,
+		)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := tx.Exec(`UPDATE enrollment_codes SET used_at = ? WHERE id = ?`, nowMS(), codeID); err != nil {
+		return "", "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", "", err
+	}
+	return existingID, raw, nil
+}
+
+// AuthenticateMachine checks a machine credential.
+func (s *Store) AuthenticateMachine(raw string) (Machine, error) {
+	if strings.TrimSpace(raw) == "" {
+		return Machine{}, ErrUnauthorized
+	}
+	sum := auth.HashSecret(raw)
+	var m Machine
+	var hash []byte
+	var created int64
+	var seen, revoked sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT id, name, hostname, os, arch, credential_hash, created_at, last_seen_at, revoked_at FROM machines WHERE credential_hash = ?`,
+		sum,
+	).Scan(&m.ID, &m.Name, &m.Hostname, &m.OS, &m.Arch, &hash, &created, &seen, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		auth.SecretEqual(sum, dummyHash)
+		return Machine{}, ErrUnauthorized
+	}
+	if err != nil {
+		return Machine{}, err
+	}
+	if !auth.SecretEqual(hash, sum) {
+		return Machine{}, ErrUnauthorized
+	}
+	m.CreatedAt = time.UnixMilli(created)
+	m.LastSeen = timePtr(seen)
+	m.RevokedAt = timePtr(revoked)
+	if m.RevokedAt != nil {
+		return Machine{}, ErrRevoked
+	}
+	return m, nil
+}
+
+// Touch records that a machine is connected.
+func (s *Store) Touch(id string) error {
+	_, err := s.db.Exec(`UPDATE machines SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL`, nowMS(), id)
+	return err
+}
+
+// TouchByName records a heartbeat for name.
+func (s *Store) TouchByName(name string) error {
+	_, err := s.db.Exec(`UPDATE machines SET last_seen_at = ? WHERE name = ? AND revoked_at IS NULL`, nowMS(), name)
+	return err
+}
+
+// UpdateMachineInfo stores the hello payload. It does not change the credential.
+func (s *Store) UpdateMachineInfo(name, hostname, osName, arch string) error {
+	_, err := s.db.Exec(
+		`UPDATE machines SET hostname = ?, os = ?, arch = ?, last_seen_at = ? WHERE name = ? AND revoked_at IS NULL`,
+		hostname, osName, arch, nowMS(), name,
+	)
+	return err
+}
+
+// GetMachine loads one machine by name.
+func (s *Store) GetMachine(name string) (Machine, error) {
+	row := s.db.QueryRow(
+		`SELECT id, name, hostname, os, arch, created_at, last_seen_at, revoked_at FROM machines WHERE name = ?`,
+		name,
+	)
+	m, err := scanMachine(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Machine{}, ErrNotFound
+	}
+	return m, err
+}
+
+// ListMachines returns every machine, including revoked ones.
+func (s *Store) ListMachines() ([]Machine, error) {
+	rows, err := s.db.Query(
+		`SELECT id, name, hostname, os, arch, created_at, last_seen_at, revoked_at FROM machines ORDER BY name`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Machine
+	for rows.Next() {
+		m, err := scanMachine(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func scanMachine(scan func(dest ...any) error) (Machine, error) {
+	var m Machine
+	var created int64
+	var seen, revoked sql.NullInt64
+	err := scan(&m.ID, &m.Name, &m.Hostname, &m.OS, &m.Arch, &created, &seen, &revoked)
+	if err != nil {
+		return Machine{}, err
+	}
+	m.CreatedAt = time.UnixMilli(created)
+	m.LastSeen = timePtr(seen)
+	m.RevokedAt = timePtr(revoked)
+	return m, nil
+}
+
+// RevokeMachine marks a machine revoked. The running relay drops the socket
+// on the next heartbeat or tool call.
+func (s *Store) RevokeMachine(name string) error {
+	res, err := s.db.Exec(`UPDATE machines SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL`, nowMS(), name)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// CreateToken issues a client bearer token scoped to machines.
+// A machine entry of "*" allows every current and future machine.
+// The raw token is returned once and is not stored.
+func (s *Store) CreateToken(name string, machines []string) (string, Token, error) {
+	if !ValidName(name) {
+		return "", Token{}, ErrBadName
+	}
+	if len(machines) == 0 {
+		return "", Token{}, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	}
+	clean := make([]string, 0, len(machines))
+	for _, m := range machines {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			continue
+		}
+		if m != "*" && !ValidName(m) {
+			return "", Token{}, fmt.Errorf("%w: %s", ErrBadName, m)
+		}
+		clean = append(clean, m)
+	}
+	if len(clean) == 0 {
+		return "", Token{}, fmt.Errorf("%w: at least one machine is required", ErrBadName)
+	}
+	raw, sum, err := auth.NewSecret("flt_")
+	if err != nil {
+		return "", Token{}, err
+	}
+	body, err := json.Marshal(clean)
+	if err != nil {
+		return "", Token{}, err
+	}
+	tok := Token{
+		ID:        NewID("tok_"),
+		Name:      name,
+		Machines:  clean,
+		CreatedAt: time.Now(),
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO tokens (id, name, token_hash, machines, created_at) VALUES (?, ?, ?, ?, ?)`,
+		tok.ID, tok.Name, sum, string(body), tok.CreatedAt.UnixMilli(),
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			return "", Token{}, ErrExists
+		}
+		return "", Token{}, err
+	}
+	return raw, tok, nil
+}
+
+// ListTokens returns token records. Hashes are not included.
+func (s *Store) ListTokens() ([]Token, error) {
+	rows, err := s.db.Query(`SELECT id, name, machines, created_at, revoked_at, last_used_at FROM tokens ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Token
+	for rows.Next() {
+		tok, err := scanToken(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, tok)
+	}
+	return out, rows.Err()
+}
+
+func scanToken(scan func(dest ...any) error) (Token, error) {
+	var tok Token
+	var machines string
+	var created int64
+	var revoked, used sql.NullInt64
+	if err := scan(&tok.ID, &tok.Name, &machines, &created, &revoked, &used); err != nil {
+		return Token{}, err
+	}
+	if err := json.Unmarshal([]byte(machines), &tok.Machines); err != nil {
+		return Token{}, err
+	}
+	tok.CreatedAt = time.UnixMilli(created)
+	tok.RevokedAt = timePtr(revoked)
+	tok.LastUsed = timePtr(used)
+	return tok, nil
+}
+
+// RevokeToken revokes the active token named name.
+func (s *Store) RevokeToken(name string) error {
+	res, err := s.db.Exec(`UPDATE tokens SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL`, nowMS(), name)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// AuthenticateToken checks a bearer token. Revoked tokens fail.
+// A successful check updates last_used_at.
+func (s *Store) AuthenticateToken(raw string) (Token, error) {
+	if strings.TrimSpace(raw) == "" {
+		return Token{}, ErrUnauthorized
+	}
+	sum := auth.HashSecret(raw)
+	var id, name, machines string
+	var hash []byte
+	var created int64
+	var revoked, used sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT id, name, token_hash, machines, created_at, revoked_at, last_used_at FROM tokens WHERE token_hash = ?`,
+		sum,
+	).Scan(&id, &name, &hash, &machines, &created, &revoked, &used)
+	if errors.Is(err, sql.ErrNoRows) {
+		auth.SecretEqual(sum, dummyHash)
+		return Token{}, ErrUnauthorized
+	}
+	if err != nil {
+		return Token{}, err
+	}
+	if !auth.SecretEqual(hash, sum) {
+		return Token{}, ErrUnauthorized
+	}
+	if revoked.Valid {
+		return Token{}, ErrRevoked
+	}
+	if _, err := s.db.Exec(`UPDATE tokens SET last_used_at = ? WHERE id = ?`, nowMS(), id); err != nil {
+		return Token{}, err
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(machines), &list); err != nil {
+		return Token{}, err
+	}
+	return Token{
+		ID:        id,
+		Name:      name,
+		Machines:  list,
+		CreatedAt: time.UnixMilli(created),
+		LastUsed:  timePtr(used),
+	}, nil
+}
+
+// CreateJob records metadata for a job that is about to start on an agent.
+func (s *Store) CreateJob(id, machine, command string) error {
+	if len(command) > 1024 {
+		command = command[:1024] + "…"
+	}
+	n := nowMS()
+	_, err := s.db.Exec(
+		`INSERT INTO jobs (id, machine_name, command, status, created_at, updated_at) VALUES (?, ?, ?, 'running', ?, ?)`,
+		id, machine, command, n, n,
+	)
+	return err
+}
+
+// UpdateJob writes status metadata. Terminal statuses stamp finished_at.
+func (s *Store) UpdateJob(id, status string, exitCode *int, errMsg string) error {
+	var exit any
+	if exitCode != nil {
+		exit = *exitCode
+	}
+	n := nowMS()
+	var finished any
+	switch status {
+	case "completed", "failed", "cancelled":
+		finished = n
+	}
+	res, err := s.db.Exec(
+		`UPDATE jobs SET status = ?, exit_code = ?, error = ?, updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?`,
+		status, exit, errMsg, n, finished, id,
+	)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// GetJob loads job metadata.
+func (s *Store) GetJob(id string) (Job, error) {
+	var j Job
+	var created, updated int64
+	var exit sql.NullInt64
+	var finished sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT id, machine_name, command, status, exit_code, error, created_at, updated_at, finished_at FROM jobs WHERE id = ?`,
+		id,
+	).Scan(&j.ID, &j.Machine, &j.Command, &j.Status, &exit, &j.Error, &created, &updated, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	if exit.Valid {
+		code := int(exit.Int64)
+		j.ExitCode = &code
+	}
+	j.CreatedAt = time.UnixMilli(created)
+	j.UpdatedAt = time.UnixMilli(updated)
+	j.FinishedAt = timePtr(finished)
+	return j, nil
+}
+
+var dummyHash = auth.HashSecret("mcp-fleet-dummy-secret")

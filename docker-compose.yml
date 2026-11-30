@@ -1,0 +1,11 @@
+services:
+  relay:
+    build: .
+    ports:
+      - "8787:8787"
+    volumes:
+      - fleet-data:/data
+    restart: unless-stopped
+
+volumes:
+  fleet-data:

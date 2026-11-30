@@ -29,6 +29,15 @@ go.work.sum
 # env file
 .env
 
+# local relay state
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# release artifacts
+/dist/
+
 # Editor/IDE
 # .idea/
 # .vscode/

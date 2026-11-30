@@ -1,0 +1,6 @@
+# Replace example.com with the name that points at this VPS.
+# Caddy obtains a certificate and terminates TLS. The relay listens on
+# localhost only; it does not need a public port of its own.
+example.com {
+	reverse_proxy 127.0.0.1:8787
+}
