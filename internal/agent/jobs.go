@@ -143,20 +143,49 @@ func (j *Jobs) Start(spec protocol.JobStart, cwd string, env []string, onEvent f
 func (j *Jobs) finish(jb *job, status string, code *int, errMsg string, onEvent func(protocol.JobEvent)) {
 	j.mu.Lock()
 	if jb.status != "running" {
-		status = jb.status
-		code = jb.exit
-		errMsg = jb.errMsg
 		j.mu.Unlock()
 		return
 	}
 	jb.status = status
 	jb.exit = code
 	jb.errMsg = errMsg
-	close(jb.done)
 	j.mu.Unlock()
+	defer close(jb.done)
 	jb.logs.add("system", status)
 	if onEvent != nil {
 		onEvent(protocol.JobEvent{ID: jb.id, Status: status, ExitCode: code, Error: errMsg})
+	}
+}
+
+// Shutdown cancels every running job and waits for the process group to die
+// and for the status callback to run. Call it before closing the relay socket
+// so the final state is reported.
+func (j *Jobs) Shutdown(timeout time.Duration) {
+	if j == nil {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
+	j.mu.Lock()
+	var running []*job
+	for _, jb := range j.all {
+		if jb.status == "running" {
+			running = append(running, jb)
+		}
+	}
+	j.mu.Unlock()
+	for _, jb := range running {
+		jb.cancel()
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, jb := range running {
+		select {
+		case <-jb.done:
+		case <-timer.C:
+			return
+		}
 	}
 }
 

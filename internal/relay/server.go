@@ -135,15 +135,20 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	sess, err := peer.Accept(w, r, func(ctx context.Context, msg protocol.Message) protocol.Message {
-		return s.onAgentRequest(m.Name, msg)
+	var sess *peer.Session
+	held := false
+	sess, err = peer.Accept(w, r, func(ctx context.Context, msg protocol.Message) protocol.Message {
+		return s.onAgentRequest(m.Name, sess, &held, msg)
 	})
 	if err != nil {
 		s.Log.Warn("agent upgrade failed", "machine", m.Name, "error", err)
 		return
 	}
-	s.Hub.Add(m.Name, sess)
-	defer s.Hub.Remove(m.Name, sess)
+	defer func() {
+		if held {
+			s.Hub.Remove(m.Name, sess)
+		}
+	}()
 	sess.Log = s.Log
 	sess.OnNote = func(msg protocol.Message) { s.onAgentNote(m.Name, msg) }
 	if err := s.Store.Touch(m.ID); err != nil {
@@ -168,13 +173,20 @@ func (s *Server) pumpHeartbeat(sess *peer.Session) {
 	}
 }
 
-func (s *Server) onAgentRequest(name string, msg protocol.Message) protocol.Message {
+func (s *Server) onAgentRequest(name string, sess *peer.Session, held *bool, msg protocol.Message) protocol.Message {
 	switch msg.Type {
 	case protocol.TypeHello:
 		var hello protocol.Hello
 		if err := protocol.Decode(msg.Payload, &hello); err != nil {
-			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Ack{Error: "bad hello"})}
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{Error: "bad hello"})}
 		}
+		if sess == nil || !s.Hub.Add(name, sess) {
+			s.Log.Warn("rejected duplicate agent", "machine", name)
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+				Error: "machine already connected",
+			})}
+		}
+		*held = true
 		if err := s.Store.UpdateMachineInfo(name, hello.Hostname, hello.OS, hello.Arch); err != nil {
 			s.Log.Warn("update machine info", "machine", name, "error", err)
 		}

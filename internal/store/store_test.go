@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -146,6 +147,30 @@ func readDBBytes(t *testing.T, s *Store) []byte {
 		b = append(b, wal...)
 	}
 	return b
+}
+
+func TestDBFileMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not honor Unix permission bits")
+	}
+	path := filepath.Join(t.TempDir(), "fleet.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for _, name := range []string{path, path + "-wal"} {
+		fi, err := os.Stat(name)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode %o, want 0600", name, fi.Mode().Perm())
+		}
+	}
 }
 
 func TestJobMetadata(t *testing.T) {

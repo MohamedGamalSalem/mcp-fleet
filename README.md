@@ -74,7 +74,7 @@ docker compose exec relay fleet-relay enroll create --name laptop --db /data/fle
 docker compose exec relay fleet-relay token create --name cursor --machines laptop --db /data/fleet.db
 ```
 
-The container listens on `:8787` and stores state in `/data/fleet.db`. Publish that port only behind TLS.
+Compose publishes `127.0.0.1:8787` only. Do not change that to `8787:8787` on a shared network: tokens and enrollment codes would travel in cleartext. The process inside the container listens on `:8787` so Docker can forward the port, and it logs an error for that non-loopback listen. From this machine, use `http://127.0.0.1:8787`. For any other machine, terminate TLS in front of the host's loopback port. [deploy/Caddyfile](deploy/Caddyfile) is a site block. State is `/data/fleet.db`, created mode `0600`.
 
 ### Relay on a VPS
 
@@ -222,7 +222,10 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 
 ## Security
 
-- Client tokens (`flt_`) and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`.
+- Client tokens (`flt_`) and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
+- `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
+- A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
+- On SIGINT or SIGTERM the agent cancels running job process groups, then sends the final job status to the relay before it closes the socket. A dropped socket that is not a process shutdown does not cancel jobs.
 - Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call.
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.

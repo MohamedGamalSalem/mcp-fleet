@@ -64,8 +64,9 @@ type Hello struct {
 
 // Welcome is the relay's reply to Hello.
 type Welcome struct {
-	OK                bool `json:"ok"`
-	HeartbeatInterval int  `json:"heartbeat_interval_sec"`
+	OK                bool   `json:"ok"`
+	Error             string `json:"error,omitempty"`
+	HeartbeatInterval int    `json:"heartbeat_interval_sec"`
 }
 
 // Heartbeat is a notification. Both sides send it. It carries no workload data.

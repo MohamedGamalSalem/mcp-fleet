@@ -97,7 +97,10 @@ func (a *Agent) Run(ctx context.Context) error {
 			return ctx.Err()
 		}
 		a.Log.Warn("connection ended", "error", err)
-		if time.Since(start) > 10*time.Second {
+		if err != nil && strings.Contains(err.Error(), "already connected") {
+			a.Log.Error("another agent is already connected as this machine; leaving it in place and retrying later")
+			backoff = 30 * time.Second
+		} else if time.Since(start) > 10*time.Second {
 			backoff = time.Second
 		}
 		timer := time.NewTimer(backoff)
@@ -139,8 +142,20 @@ func (a *Agent) session(ctx context.Context) error {
 
 	// Serve owns the read/write loops. Hello has to go out after those
 	// loops are running, or the request sits in the send buffer forever.
+	// sessCtx outlives a shutdown signal so job-status notifications can
+	// still be written before the socket closes.
+	sessCtx, sessCancel := context.WithCancel(context.Background())
+	defer sessCancel()
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- sess.Serve(ctx) }()
+	go func() { serveErr <- sess.Serve(sessCtx) }()
+	go func() {
+		select {
+		case <-ctx.Done():
+			a.exec.Jobs.Shutdown(10 * time.Second)
+			sessCancel()
+		case <-sess.Done():
+		}
+	}()
 
 	host, _ := os.Hostname()
 	resp, err := sess.Request(ctx, protocol.TypeHello, protocol.Hello{
@@ -160,6 +175,9 @@ func (a *Agent) session(ctx context.Context) error {
 		return err
 	}
 	if !welcome.OK {
+		if welcome.Error != "" {
+			return fmt.Errorf("relay rejected hello: %s", welcome.Error)
+		}
 		return errors.New("relay rejected hello")
 	}
 	a.readyOnce.Do(func() { close(a.ready) })

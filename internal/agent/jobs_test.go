@@ -1,8 +1,11 @@
 package agent
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +60,68 @@ func TestJobLogsAndCancel(t *testing.T) {
 	}
 	if view.Status != "cancelled" {
 		t.Fatalf("status after cancel: %s (%s)", view.Status, view.Error)
+	}
+}
+
+func TestShutdownKillsJobTreeAndReports(t *testing.T) {
+	root := t.TempDir()
+	jobs := NewJobs()
+	reported := make(chan protocol.JobEvent, 1)
+	pidfile := filepath.Join(root, "child.pid")
+	command := fmt.Sprintf("sleep 40 & echo $! > '%s'; sleep 40", pidfile)
+	if runtime.GOOS == "windows" {
+		command = "ping -n 40 127.0.0.1"
+		pidfile = ""
+	}
+	err := jobs.Start(protocol.JobStart{ID: "shut1", Command: command}, root, os.Environ(), func(ev protocol.JobEvent) {
+		reported <- ev
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pidfile != "" {
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			if _, err := os.Stat(pidfile); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("child pid file was not written")
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	} else {
+		time.Sleep(200 * time.Millisecond)
+	}
+	jobs.Shutdown(8 * time.Second)
+	view, err := jobs.Status("shut1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Status != "cancelled" {
+		t.Fatalf("status %s (%s)", view.Status, view.Error)
+	}
+	select {
+	case ev := <-reported:
+		if ev.Status != "cancelled" || ev.ID != "shut1" {
+			t.Fatalf("event %+v", ev)
+		}
+	default:
+		t.Fatal("shutdown did not report final job state")
+	}
+	if pidfile == "" {
+		return
+	}
+	raw, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if processAlive(pid) {
+		t.Fatalf("child pid %d is still running", pid)
 	}
 }
 

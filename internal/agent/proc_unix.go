@@ -11,6 +11,10 @@ func setProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+func processAlive(pid int) bool {
+	return syscall.Kill(pid, 0) == nil
+}
+
 func killProcessGroup(cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return

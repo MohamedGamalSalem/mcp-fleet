@@ -121,6 +121,9 @@ func serve(args []string) error {
 		defer cancel()
 		_ = httpSrv.Shutdown(shctx)
 	}()
+	if *cert == "" && relay.InsecureListen(*listen) {
+		log.Error("TLS is off and the listen address is not loopback. Bearer tokens and enrollment codes will travel in cleartext. Bind to 127.0.0.1 or set --tls-cert and --tls-key. Put a reverse proxy such as Caddy in front before exposing this port.")
+	}
 	log.Info("relay listening", "addr", *listen, "mcp", "/mcp", "db", *dbPath)
 	if *cert != "" {
 		err = httpSrv.ListenAndServeTLS(*cert, *key)

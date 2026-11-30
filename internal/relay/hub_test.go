@@ -33,8 +33,9 @@ func TestHubRoutesToNamedMachine(t *testing.T) {
 	h := NewHub()
 	a := &fakeCaller{resp: protocol.Message{Payload: protocol.Encode(protocol.ToolResult{OK: true, Content: "from-a"})}}
 	b := &fakeCaller{resp: protocol.Message{Payload: protocol.Encode(protocol.ToolResult{OK: true, Content: "from-b"})}}
-	h.Add("a", a)
-	h.Add("b", b)
+	if !h.Add("a", a) || !h.Add("b", b) {
+		t.Fatal("Add rejected an idle name")
+	}
 
 	var got protocol.ToolResult
 	if err := h.Call(context.Background(), "b", protocol.TypeToolCall, protocol.ToolCall{
@@ -61,16 +62,20 @@ func TestHubOfflineAndReplace(t *testing.T) {
 	}
 	first := &fakeCaller{resp: protocol.Message{Payload: protocol.Encode(protocol.Ack{OK: true})}}
 	second := &fakeCaller{resp: protocol.Message{Payload: protocol.Encode(protocol.Ack{OK: true})}}
-	h.Add("box", first)
-	h.Add("box", second)
-	if !first.closed {
-		t.Fatal("replaced connection was not closed")
+	if !h.Add("box", first) {
+		t.Fatal("first Add failed")
 	}
-	h.Remove("box", first)
-	if !h.Online("box") {
-		t.Fatal("remove of the old connection dropped the new one")
+	if h.Add("box", second) {
+		t.Fatal("second connection replaced the first")
+	}
+	if first.closed {
+		t.Fatal("the existing connection was closed")
 	}
 	h.Remove("box", second)
+	if !h.Online("box") {
+		t.Fatal("removing the rejected connection dropped the live one")
+	}
+	h.Remove("box", first)
 	if h.Online("box") {
 		t.Fatal("connection still online after remove")
 	}
@@ -79,7 +84,9 @@ func TestHubOfflineAndReplace(t *testing.T) {
 func TestHubRemoteError(t *testing.T) {
 	h := NewHub()
 	f := &fakeCaller{resp: protocol.Message{Payload: protocol.Encode(protocol.Ack{OK: false, Error: "denied"})}}
-	h.Add("box", f)
+	if !h.Add("box", f) {
+		t.Fatal("Add failed")
+	}
 	err := h.Call(context.Background(), "box", protocol.TypeToolCall, protocol.ToolCall{Name: "write_file"}, nil)
 	if err == nil || !errors.Is(err, err) || err.Error() != "denied" {
 		t.Fatalf("got %v", err)

@@ -29,15 +29,17 @@ func NewHub() *Hub {
 }
 
 // Add registers c as the connection for name.
-// A previous connection for that name is closed.
-func (h *Hub) Add(name string, c Caller) {
+// If another connection is already registered, Add leaves it in place and
+// returns false. Replacing it would make two agents with the same credential
+// disconnect each other on every reconnect.
+func (h *Hub) Add(name string, c Caller) bool {
 	h.mu.Lock()
-	old := h.conns[name]
-	h.conns[name] = c
-	h.mu.Unlock()
-	if old != nil && old != c {
-		old.Close()
+	defer h.mu.Unlock()
+	if old, ok := h.conns[name]; ok && old != c {
+		return false
 	}
+	h.conns[name] = c
+	return true
 }
 
 // Remove drops c if it is still the connection for name.

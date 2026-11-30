@@ -1,8 +1,16 @@
+# The published port is loopback-only. Bearer tokens and enrollment codes
+# are not exposed on the host's other interfaces. The process inside the
+# container still listens on :8787 so Docker can forward that port, and it
+# logs a cleartext warning for that reason.
+#
+# For a machine other than this one, terminate TLS in front of 127.0.0.1:8787.
+# deploy/Caddyfile is a site block for that. Do not change the mapping below
+# to 8787:8787 on a shared network.
 services:
   relay:
     build: .
     ports:
-      - "8787:8787"
+      - "127.0.0.1:8787:8787"
     volumes:
       - fleet-data:/data
     restart: unless-stopped

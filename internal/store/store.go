@@ -102,7 +102,24 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := restrictDBFiles(path); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// restrictDBFiles keeps the database, and the WAL sidecars once they exist,
+// readable only by the owner. SQLite creates the main file with the process
+// umask, which is often 0644.
+func restrictDBFiles(path string) error {
+	for _, name := range []string{path, path + "-wal", path + "-shm"} {
+		err := os.Chmod(name, 0o600)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
