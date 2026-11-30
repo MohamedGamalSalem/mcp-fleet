@@ -1,0 +1,23 @@
+# mcp-fleet
+
+> Self-hosted MCP relay. One URL for an AI client. One outbound agent per computer.
+
+mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent`). The relay serves Streamable HTTP MCP at `/mcp`. Agents connect out over WebSocket. The relay stores machines, hashed credentials, and job metadata. It does not store file contents or command output.
+
+## Docs
+
+- [README](README.md): what it is, quickstart, client setup, configuration, security
+- [MCP tools](README.md#mcp-tools): generated table of tool names and arguments
+- [OAuth design](docs/oauth.md): not implemented; bearer tokens are the v0.1 auth
+- [Roadmap](ROADMAP.md): Playwright, Computer Use, P2P transfer, fan-out, dashboard
+- [AGENTS.md](AGENTS.md): repository layout, test commands, how to add a tool
+
+## Commands
+
+- `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db`
+- `fleet-relay token create --name NAME --machines a,b`
+- `fleet-relay enroll create --name MACHINE`
+- `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR`
+- `fleet-agent run`
+- `go test ./...`
+- `go run ./tools/gendocs`

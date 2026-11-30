@@ -1,0 +1,50 @@
+version: 2
+
+project_name: mcp-fleet
+
+builds:
+  - id: fleet-relay
+    main: ./cmd/fleet-relay
+    binary: fleet-relay
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X github.com/MohamedGamalSalem/mcp-fleet/internal/version.Version={{ .Version }}
+  - id: fleet-agent
+    main: ./cmd/fleet-agent
+    binary: fleet-agent
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X github.com/MohamedGamalSalem/mcp-fleet/internal/version.Version={{ .Version }}
+
+archives:
+  - id: archive
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  use: git

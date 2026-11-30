@@ -1,0 +1,319 @@
+package relay
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/limits"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/peer"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/protocol"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/store"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/version"
+)
+
+// Server is the relay HTTP handler: MCP for AI clients, enrollment, and
+// the agent WebSocket.
+type Server struct {
+	Store *store.Store
+	Hub   *Hub
+	Log   *slog.Logger
+
+	mcp   *mcp.Server
+	limit ipLimit
+}
+
+// New builds a relay server and its MCP tool surface.
+func New(st *store.Store, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
+	s := &Server{Store: st, Hub: NewHub(), Log: log}
+	s.mcp = mcp.NewServer(&mcp.Implementation{
+		Name:    "mcp-fleet",
+		Version: version.Version,
+	}, nil)
+	s.registerTools()
+	return s
+}
+
+// Handler is the public HTTP mux.
+// MCP is mounted at /mcp. Agent sockets are at /agent/ws.
+// Enrollment is POST /api/v1/enroll.
+func (s *Server) Handler() http.Handler {
+	// Stateless matches the current MCP streamable HTTP protocol (2026-07-28),
+	// which the official Go SDK serves only when Stateless is set. Each POST
+	// is authenticated on its own, so a revoked bearer token fails on the
+	// next call instead of living for the rest of a session.
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return s.mcp
+	}, &mcp.StreamableHTTPOptions{Stateless: true})
+	protected := auth.RequireBearerToken(s.verifyClientToken, &auth.RequireBearerTokenOptions{
+		AllowMissingExpiration: true,
+	})(mcpHandler)
+
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", protected)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/v1/enroll", s.handleEnroll)
+	mux.HandleFunc("/agent/ws", s.handleAgentWS)
+	return mux
+}
+
+func (s *Server) verifyClientToken(ctx context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
+	tok, err := s.Store.AuthenticateToken(raw)
+	if err != nil {
+		return nil, auth.ErrInvalidToken
+	}
+	return &auth.TokenInfo{
+		UserID: tok.ID,
+		Scopes: []string{"fleet"},
+		Extra: map[string]any{
+			"name":     tok.Name,
+			"machines": tok.Machines,
+		},
+	}, nil
+}
+
+func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	host := r.RemoteAddr
+	if h, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		host = h
+	}
+	if !s.limit.allow(host) {
+		http.Error(w, "too many enrollment attempts", http.StatusTooManyRequests)
+		return
+	}
+	var body struct {
+		Code     string `json:"code"`
+		Name     string `json:"name"`
+		Hostname string `json:"hostname"`
+		OS       string `json:"os"`
+		Arch     string `json:"arch"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	if err := dec.Decode(&body); err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return
+	}
+	id, cred, err := s.Store.Enroll(body.Code, body.Name, body.Hostname, body.OS, body.Arch)
+	if err != nil {
+		// One response for bad, used, and expired codes so this endpoint is
+		// not a convenient oracle beyond what possession of the code implies.
+		s.Log.Info("enrollment rejected", "name", body.Name, "error", err)
+		http.Error(w, "enrollment rejected", http.StatusUnauthorized)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"machine_id": id,
+		"credential": cred,
+		"name":       body.Name,
+	})
+}
+
+func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
+	m, err := s.Store.AuthenticateMachine(bearerToken(r))
+	if err != nil {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	var sess *peer.Session
+	held := false
+	sess, err = peer.Accept(w, r, func(ctx context.Context, msg protocol.Message) protocol.Message {
+		return s.onAgentRequest(m.Name, sess, &held, msg)
+	})
+	if err != nil {
+		s.Log.Warn("agent upgrade failed", "machine", m.Name, "error", err)
+		return
+	}
+	defer func() {
+		if held {
+			s.Hub.Remove(m.Name, sess)
+		}
+	}()
+	sess.Log = s.Log
+	sess.OnNote = func(msg protocol.Message) { s.onAgentNote(m.Name, msg) }
+	if err := s.Store.Touch(m.ID); err != nil {
+		s.Log.Warn("touch machine", "machine", m.Name, "error", err)
+	}
+	go s.pumpHeartbeat(sess)
+	if err := sess.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
+		s.Log.Info("agent disconnected", "machine", m.Name, "error", err.Error())
+	}
+}
+
+func (s *Server) pumpHeartbeat(sess *peer.Session) {
+	t := time.NewTicker(limits.HeartbeatInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-sess.Done():
+			return
+		case <-t.C:
+			_ = sess.Notify(context.Background(), protocol.TypeHeartbeat, protocol.Heartbeat{Unix: time.Now().Unix()})
+		}
+	}
+}
+
+func (s *Server) onAgentRequest(name string, sess *peer.Session, held *bool, msg protocol.Message) protocol.Message {
+	switch msg.Type {
+	case protocol.TypeHello:
+		var hello protocol.Hello
+		if err := protocol.Decode(msg.Payload, &hello); err != nil {
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{Error: "bad hello"})}
+		}
+		if sess == nil || !s.Hub.Add(name, sess) {
+			s.Log.Warn("rejected duplicate agent", "machine", name)
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+				Error: "machine already connected",
+			})}
+		}
+		*held = true
+		if err := s.Store.UpdateMachineInfo(name, hello.Hostname, hello.OS, hello.Arch); err != nil {
+			s.Log.Warn("update machine info", "machine", name, "error", err)
+		}
+		return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+			OK:                true,
+			HeartbeatInterval: int(limits.HeartbeatInterval / time.Second),
+		})}
+	default:
+		return protocol.Message{Type: msg.Type + "_result", Payload: protocol.Encode(protocol.Ack{Error: "unknown request"})}
+	}
+}
+
+func (s *Server) onAgentNote(name string, msg protocol.Message) {
+	switch msg.Type {
+	case protocol.TypeHeartbeat:
+		if err := s.Store.TouchByName(name); err != nil {
+			s.Log.Warn("heartbeat", "machine", name, "error", err)
+		}
+		m, err := s.Store.GetMachine(name)
+		if err == nil && m.RevokedAt != nil {
+			s.Log.Info("closing revoked machine", "machine", name)
+			s.Hub.Close(name)
+		}
+	case protocol.TypeJobEvent:
+		var ev protocol.JobEvent
+		if err := protocol.Decode(msg.Payload, &ev); err != nil {
+			return
+		}
+		if err := s.Store.UpdateJob(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.Log.Warn("job event", "machine", name, "job", ev.ID, "error", err)
+		}
+	}
+}
+
+func bearerToken(r *http.Request) string {
+	h := r.Header.Get("Authorization")
+	if len(h) < 7 || !strings.EqualFold(h[:7], "bearer ") {
+		return ""
+	}
+	return strings.TrimSpace(h[7:])
+}
+
+// ipLimit is a small fixed-window counter used to slow enrollment guessing.
+type ipLimit struct {
+	mu   sync.Mutex
+	hits map[string][]time.Time
+}
+
+func (l *ipLimit) allow(key string) bool {
+	const max = 30
+	now := time.Now()
+	cut := now.Add(-time.Minute)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.hits == nil {
+		l.hits = map[string][]time.Time{}
+	}
+	prev := l.hits[key]
+	kept := prev[:0]
+	for _, ts := range prev {
+		if ts.After(cut) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= max {
+		l.hits[key] = kept
+		return false
+	}
+	l.hits[key] = append(kept, now)
+	return true
+}
+
+func (s *Server) authorize(ctx context.Context, req *mcp.CallToolRequest, machine string) error {
+	info := tokenInfo(ctx, req)
+	if info == nil {
+		return errors.New("unauthenticated")
+	}
+	allow, err := machineScope(info)
+	if err != nil {
+		return err
+	}
+	if !Allows(allow, machine) {
+		return fmt.Errorf("machine %q is not allowed for this token", machine)
+	}
+	return nil
+}
+
+func tokenInfo(ctx context.Context, req *mcp.CallToolRequest) *auth.TokenInfo {
+	if req != nil && req.Extra != nil && req.Extra.TokenInfo != nil {
+		return req.Extra.TokenInfo
+	}
+	return auth.TokenInfoFromContext(ctx)
+}
+
+func machineScope(info *auth.TokenInfo) ([]string, error) {
+	if info.Extra == nil {
+		return nil, errors.New("token has no machine scope")
+	}
+	switch v := info.Extra["machines"].(type) {
+	case []string:
+		return v, nil
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, errors.New("invalid machine scope")
+			}
+			out = append(out, s)
+		}
+		return out, nil
+	default:
+		return nil, errors.New("token has no machine scope")
+	}
+}
+
+func (s *Server) ensureActive(name string) error {
+	m, err := s.Store.GetMachine(name)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("unknown machine %q", name)
+	}
+	if err != nil {
+		return err
+	}
+	if m.RevokedAt != nil {
+		s.Hub.Close(name)
+		return fmt.Errorf("machine %q is revoked", name)
+	}
+	return nil
+}
