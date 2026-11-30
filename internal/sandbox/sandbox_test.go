@@ -13,16 +13,40 @@ func TestResolveInsideRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(root, "a", "b.txt")
-	if got != want {
-		t.Fatalf("got %s want %s", got, want)
+	if got != canonical(t, filepath.Join(root, "a", "b.txt")) {
+		t.Fatalf("got %s", got)
 	}
 	rel, err := p.Resolve("notes.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rel != filepath.Join(root, "notes.txt") {
+	if rel != canonical(t, filepath.Join(root, "notes.txt")) {
 		t.Fatalf("relative resolved to %s", rel)
+	}
+}
+
+// canonical is the path Resolve returns: symlinks and 8.3 names expanded.
+func canonical(t *testing.T, path string) string {
+	t.Helper()
+	path = filepath.Clean(path)
+	var missing []string
+	cur := path
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Clean(filepath.Join(append([]string{resolved}, missing...)...))
+		} else if !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			t.Fatalf("cannot resolve %s", path)
+		}
+		missing = append([]string{filepath.Base(cur)}, missing...)
+		cur = parent
 	}
 }
 
@@ -66,8 +90,8 @@ func TestRejectSymlinkEscape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != target {
-		t.Fatalf("got %s want %s", got, target)
+	if got != canonical(t, target) {
+		t.Fatalf("got %s", got)
 	}
 }
 
