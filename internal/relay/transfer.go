@@ -13,11 +13,11 @@ import (
 )
 
 type transferIn struct {
-	FromMachine string `json:"from_machine"`
-	ToMachine   string `json:"to_machine"`
-	FromPath    string `json:"from_path"`
-	ToPath      string `json:"to_path"`
-	Mode        string `json:"mode,omitempty"`
+	FromMachine string `json:"from_machine" jsonschema:"source machine name"`
+	ToMachine   string `json:"to_machine" jsonschema:"destination machine name"`
+	FromPath    string `json:"from_path" jsonschema:"source file path"`
+	ToPath      string `json:"to_path" jsonschema:"destination file path"`
+	Mode        string `json:"mode,omitempty" jsonschema:"relay or p2p; only relay is implemented"`
 }
 
 func (s *Server) toolTransfer(ctx context.Context, req *mcp.CallToolRequest, in transferIn) (*mcp.CallToolResult, any, error) {

@@ -18,5 +18,7 @@ jobs:
           go-version-file: go.mod
       - name: vet
         run: go vet ./...
+      - name: docs
+        run: go run ./tools/gendocs -check
       - name: test
         run: go test ./...

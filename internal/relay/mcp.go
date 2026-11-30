@@ -14,62 +14,28 @@ import (
 )
 
 func (s *Server) registerTools() {
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "list_machines",
-		Description: "List machines this token may use, and whether each one is connected.",
-	}, s.toolListMachines)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "run_command",
-		Description: "Run a shell command on a machine. cwd must be inside the agent's allowed roots. The command itself is a shell string and is not sandboxed beyond that. Output is not stored on the relay.",
-	}, s.toolRunCommand)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "read_file",
-		Description: "Read a text file on a machine. offset is a 1-based line number. limit is a line count.",
-	}, s.toolReadFile)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "write_file",
-		Description: "Write a text file on a machine, replacing the file. Path must sit inside an allowed root and must not match the denylist.",
-	}, s.toolWriteFile)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "edit_file",
-		Description: "Replace one exact occurrence of old_string with new_string in a file on a machine. Fails if old_string is missing or appears more than once.",
-	}, s.toolEditFile)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "list_dir",
-		Description: "List one directory on a machine.",
-	}, s.toolListDir)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "search_files",
-		Description: "Search file contents under a directory. Uses ripgrep when it is on PATH, otherwise a Go walk. pattern is a regular expression, passed as an argument, not a shell string.",
-	}, s.toolSearch)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "git_status",
-		Description: "Run git status in a directory on a machine.",
-	}, s.toolGitStatus)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "git_diff",
-		Description: "Run git diff in a directory on a machine. Set staged to diff the index.",
-	}, s.toolGitDiff)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "transfer_file",
-		Description: "Copy a file from one machine to another by streaming chunks through the relay. v0.1 supports mode=relay only. mode=p2p is reserved and rejected.",
-	}, s.toolTransfer)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "start_job",
-		Description: "Start a shell command on a machine and return immediately. The process keeps running after this chat disconnects. Logs stay on the machine; use job_logs to read them.",
-	}, s.toolStartJob)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "job_status",
-		Description: "Read status metadata for a job. The relay does not keep the job's output.",
-	}, s.toolJobStatus)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "job_logs",
-		Description: "Read a page of a job's output from the machine. offset is a log sequence number; pass next_seq back to read the following page.",
-	}, s.toolJobLogs)
-	mcp.AddTool(s.mcp, &mcp.Tool{
-		Name:        "cancel_job",
-		Description: "Stop a running job on the machine that owns it.",
-	}, s.toolCancelJob)
+	c := catalogByName()
+	tool := func(name string) *mcp.Tool {
+		d, ok := c[name]
+		if !ok {
+			panic("mcp tool " + name + " is missing from the catalog")
+		}
+		return &mcp.Tool{Name: d.Name, Description: d.Description}
+	}
+	mcp.AddTool(s.mcp, tool("list_machines"), s.toolListMachines)
+	mcp.AddTool(s.mcp, tool("run_command"), s.toolRunCommand)
+	mcp.AddTool(s.mcp, tool("read_file"), s.toolReadFile)
+	mcp.AddTool(s.mcp, tool("write_file"), s.toolWriteFile)
+	mcp.AddTool(s.mcp, tool("edit_file"), s.toolEditFile)
+	mcp.AddTool(s.mcp, tool("list_dir"), s.toolListDir)
+	mcp.AddTool(s.mcp, tool("search_files"), s.toolSearch)
+	mcp.AddTool(s.mcp, tool("git_status"), s.toolGitStatus)
+	mcp.AddTool(s.mcp, tool("git_diff"), s.toolGitDiff)
+	mcp.AddTool(s.mcp, tool("transfer_file"), s.toolTransfer)
+	mcp.AddTool(s.mcp, tool("start_job"), s.toolStartJob)
+	mcp.AddTool(s.mcp, tool("job_status"), s.toolJobStatus)
+	mcp.AddTool(s.mcp, tool("job_logs"), s.toolJobLogs)
+	mcp.AddTool(s.mcp, tool("cancel_job"), s.toolCancelJob)
 }
 
 type listOut struct {
@@ -141,11 +107,11 @@ func machineRow(s *Server, m store.Machine) listOut {
 }
 
 type runIn struct {
-	Machine    string            `json:"machine"`
-	Command    string            `json:"command"`
-	Cwd        string            `json:"cwd,omitempty"`
-	TimeoutSec int               `json:"timeout_sec,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
+	Machine    string            `json:"machine" jsonschema:"machine name"`
+	Command    string            `json:"command" jsonschema:"shell command"`
+	Cwd        string            `json:"cwd,omitempty" jsonschema:"working directory inside an allowed root"`
+	TimeoutSec int               `json:"timeout_sec,omitempty" jsonschema:"seconds, default 60, max 600"`
+	Env        map[string]string `json:"env,omitempty" jsonschema:"environment variables merged over the agent environment"`
 }
 
 func (s *Server) toolRunCommand(ctx context.Context, req *mcp.CallToolRequest, in runIn) (*mcp.CallToolResult, any, error) {
@@ -173,10 +139,10 @@ func (s *Server) toolRunCommand(ctx context.Context, req *mcp.CallToolRequest, i
 }
 
 type readIn struct {
-	Machine string `json:"machine"`
-	Path    string `json:"path"`
-	Offset  int    `json:"offset,omitempty"`
-	Limit   int    `json:"limit,omitempty"`
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"file path"`
+	Offset  int    `json:"offset,omitempty" jsonschema:"1-based start line"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"max lines, default 2000"`
 }
 
 func (s *Server) toolReadFile(ctx context.Context, req *mcp.CallToolRequest, in readIn) (*mcp.CallToolResult, any, error) {
@@ -194,9 +160,9 @@ func (s *Server) toolReadFile(ctx context.Context, req *mcp.CallToolRequest, in 
 }
 
 type writeIn struct {
-	Machine string `json:"machine"`
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"file path"`
+	Content string `json:"content" jsonschema:"full new file contents"`
 }
 
 func (s *Server) toolWriteFile(ctx context.Context, req *mcp.CallToolRequest, in writeIn) (*mcp.CallToolResult, any, error) {
@@ -210,10 +176,10 @@ func (s *Server) toolWriteFile(ctx context.Context, req *mcp.CallToolRequest, in
 }
 
 type editIn struct {
-	Machine   string `json:"machine"`
-	Path      string `json:"path"`
-	OldString string `json:"old_string"`
-	NewString string `json:"new_string"`
+	Machine   string `json:"machine" jsonschema:"machine name"`
+	Path      string `json:"path" jsonschema:"file path"`
+	OldString string `json:"old_string" jsonschema:"exact text to replace; must match once"`
+	NewString string `json:"new_string" jsonschema:"replacement text"`
 }
 
 func (s *Server) toolEditFile(ctx context.Context, req *mcp.CallToolRequest, in editIn) (*mcp.CallToolResult, any, error) {
@@ -228,8 +194,8 @@ func (s *Server) toolEditFile(ctx context.Context, req *mcp.CallToolRequest, in 
 }
 
 type dirIn struct {
-	Machine string `json:"machine"`
-	Path    string `json:"path"`
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"directory path"`
 }
 
 func (s *Server) toolListDir(ctx context.Context, req *mcp.CallToolRequest, in dirIn) (*mcp.CallToolResult, any, error) {
@@ -240,10 +206,10 @@ func (s *Server) toolListDir(ctx context.Context, req *mcp.CallToolRequest, in d
 }
 
 type searchIn struct {
-	Machine string `json:"machine"`
-	Path    string `json:"path"`
-	Pattern string `json:"pattern"`
-	Glob    string `json:"glob,omitempty"`
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"directory to search"`
+	Pattern string `json:"pattern" jsonschema:"regular expression"`
+	Glob    string `json:"glob,omitempty" jsonschema:"file name pattern such as *.go"`
 }
 
 func (s *Server) toolSearch(ctx context.Context, req *mcp.CallToolRequest, in searchIn) (*mcp.CallToolResult, any, error) {
@@ -257,20 +223,25 @@ func (s *Server) toolSearch(ctx context.Context, req *mcp.CallToolRequest, in se
 	return s.forwardText(ctx, in.Machine, "search_files", args, 2*time.Minute)
 }
 
-type gitIn struct {
-	Machine string `json:"machine"`
-	Path    string `json:"path"`
-	Staged  bool   `json:"staged,omitempty"`
+type gitPathIn struct {
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"repository directory"`
 }
 
-func (s *Server) toolGitStatus(ctx context.Context, req *mcp.CallToolRequest, in gitIn) (*mcp.CallToolResult, any, error) {
+type gitDiffIn struct {
+	Machine string `json:"machine" jsonschema:"machine name"`
+	Path    string `json:"path" jsonschema:"repository directory"`
+	Staged  bool   `json:"staged,omitempty" jsonschema:"diff the index instead of the work tree"`
+}
+
+func (s *Server) toolGitStatus(ctx context.Context, req *mcp.CallToolRequest, in gitPathIn) (*mcp.CallToolResult, any, error) {
 	if err := s.authorize(ctx, req, in.Machine); err != nil {
 		return nil, nil, err
 	}
 	return s.forwardText(ctx, in.Machine, "git_status", map[string]any{"path": in.Path}, time.Minute)
 }
 
-func (s *Server) toolGitDiff(ctx context.Context, req *mcp.CallToolRequest, in gitIn) (*mcp.CallToolResult, any, error) {
+func (s *Server) toolGitDiff(ctx context.Context, req *mcp.CallToolRequest, in gitDiffIn) (*mcp.CallToolResult, any, error) {
 	if err := s.authorize(ctx, req, in.Machine); err != nil {
 		return nil, nil, err
 	}
@@ -281,11 +252,11 @@ func (s *Server) toolGitDiff(ctx context.Context, req *mcp.CallToolRequest, in g
 }
 
 type jobStartIn struct {
-	Machine    string            `json:"machine"`
-	Command    string            `json:"command"`
-	Cwd        string            `json:"cwd,omitempty"`
-	Env        map[string]string `json:"env,omitempty"`
-	TimeoutSec int               `json:"timeout_sec,omitempty"`
+	Machine    string            `json:"machine" jsonschema:"machine name"`
+	Command    string            `json:"command" jsonschema:"shell command"`
+	Cwd        string            `json:"cwd,omitempty" jsonschema:"working directory inside an allowed root"`
+	Env        map[string]string `json:"env,omitempty" jsonschema:"environment variables merged over the agent environment"`
+	TimeoutSec int               `json:"timeout_sec,omitempty" jsonschema:"seconds, 0 means no timeout, max 86400"`
 }
 
 func (s *Server) toolStartJob(ctx context.Context, req *mcp.CallToolRequest, in jobStartIn) (*mcp.CallToolResult, any, error) {
@@ -320,13 +291,17 @@ func (s *Server) toolStartJob(ctx context.Context, req *mcp.CallToolRequest, in 
 	return textResult(string(body))
 }
 
-type jobIn struct {
-	JobID  string `json:"job_id"`
-	Offset int64  `json:"offset,omitempty"`
-	Limit  int    `json:"limit,omitempty"`
+type jobIDIn struct {
+	JobID string `json:"job_id" jsonschema:"job id returned by start_job"`
 }
 
-func (s *Server) toolJobStatus(ctx context.Context, req *mcp.CallToolRequest, in jobIn) (*mcp.CallToolResult, any, error) {
+type jobLogsIn struct {
+	JobID  string `json:"job_id" jsonschema:"job id returned by start_job"`
+	Offset int64  `json:"offset,omitempty" jsonschema:"first log sequence to return"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"max lines, default 200"`
+}
+
+func (s *Server) toolJobStatus(ctx context.Context, req *mcp.CallToolRequest, in jobIDIn) (*mcp.CallToolResult, any, error) {
 	job, err := s.jobFor(ctx, req, in.JobID)
 	if err != nil {
 		return nil, nil, err
@@ -347,7 +322,7 @@ func (s *Server) toolJobStatus(ctx context.Context, req *mcp.CallToolRequest, in
 	return textResult(string(body))
 }
 
-func (s *Server) toolJobLogs(ctx context.Context, req *mcp.CallToolRequest, in jobIn) (*mcp.CallToolResult, any, error) {
+func (s *Server) toolJobLogs(ctx context.Context, req *mcp.CallToolRequest, in jobLogsIn) (*mcp.CallToolResult, any, error) {
 	job, err := s.jobFor(ctx, req, in.JobID)
 	if err != nil {
 		return nil, nil, err
@@ -372,7 +347,7 @@ func (s *Server) toolJobLogs(ctx context.Context, req *mcp.CallToolRequest, in j
 	return textResult(string(body))
 }
 
-func (s *Server) toolCancelJob(ctx context.Context, req *mcp.CallToolRequest, in jobIn) (*mcp.CallToolResult, any, error) {
+func (s *Server) toolCancelJob(ctx context.Context, req *mcp.CallToolRequest, in jobIDIn) (*mcp.CallToolResult, any, error) {
 	job, err := s.jobFor(ctx, req, in.JobID)
 	if err != nil {
 		return nil, nil, err
