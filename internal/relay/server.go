@@ -194,6 +194,9 @@ func (s *Server) onAgentRequest(name string, sess *peer.Session, held *bool, msg
 			OK:                true,
 			HeartbeatInterval: int(limits.HeartbeatInterval / time.Second),
 		})}
+	case protocol.TypeJobEvent:
+		s.recordJobEvent(name, msg)
+		return protocol.Message{Type: protocol.TypeJobEvent + "_result", Payload: protocol.Encode(protocol.Ack{OK: true})}
 	default:
 		return protocol.Message{Type: msg.Type + "_result", Payload: protocol.Encode(protocol.Ack{Error: "unknown request"})}
 	}
@@ -211,13 +214,17 @@ func (s *Server) onAgentNote(name string, msg protocol.Message) {
 			s.Hub.Close(name)
 		}
 	case protocol.TypeJobEvent:
-		var ev protocol.JobEvent
-		if err := protocol.Decode(msg.Payload, &ev); err != nil {
-			return
-		}
-		if err := s.Store.UpdateJob(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.Log.Warn("job event", "machine", name, "job", ev.ID, "error", err)
-		}
+		s.recordJobEvent(name, msg)
+	}
+}
+
+func (s *Server) recordJobEvent(name string, msg protocol.Message) {
+	var ev protocol.JobEvent
+	if err := protocol.Decode(msg.Payload, &ev); err != nil {
+		return
+	}
+	if err := s.Store.UpdateJob(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.Log.Warn("job event", "machine", name, "job", ev.ID, "error", err)
 	}
 }
 
