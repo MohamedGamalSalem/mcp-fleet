@@ -76,6 +76,8 @@ docker compose exec relay fleet-relay token create --name cursor --machines lapt
 
 Compose publishes `127.0.0.1:8787` only. Do not change that to `8787:8787` on a shared network: tokens and enrollment codes would travel in cleartext. The process inside the container listens on `:8787` so Docker can forward the port, and it logs an error for that non-loopback listen. From this machine, use `http://127.0.0.1:8787`. For any other machine, terminate TLS in front of the host's loopback port. [deploy/Caddyfile](deploy/Caddyfile) is a site block. State is `/data/fleet.db`, created mode `0600`.
 
+The sample site block expects a public name so Caddy can obtain a certificate, and it binds ports 80 and 443. On a machine with no public name, set `tls internal` (and skip the port 80 redirect if you cannot bind it) and install that local root into the trust store the agent and the MCP client actually use. Go uses the system store. Node, including `mcp-remote`, does not: set `NODE_EXTRA_CA_CERTS` to the root file.
+
 ### Relay on a VPS
 
 Bind the relay to localhost and terminate TLS in Caddy. [deploy/Caddyfile](deploy/Caddyfile) is the site block.
@@ -186,7 +188,7 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 | `run` | `--config`, `--approval` |
 | `print-service` | `systemd` or `launchd`, optional `--config` |
 
-Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`.
+Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`. One process reads one file. A second agent on the same account needs its own `--config`; `enroll` without `--config` overwrites this file.
 
 ```json
 {
@@ -225,9 +227,9 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - Client tokens (`flt_`) and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
 - `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
 - A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
-- On SIGINT or SIGTERM the agent cancels running job process groups, then sends the final job status to the relay before it closes the socket. A dropped socket that is not a process shutdown does not cancel jobs.
+- On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
 - Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call.
-- Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code.
+- Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts.

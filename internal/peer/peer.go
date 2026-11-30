@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -30,9 +31,10 @@ type Session struct {
 	OnNote  func(protocol.Message)
 	Log     *slog.Logger
 
-	send chan protocol.Message
-	done chan struct{}
-	once sync.Once
+	send    chan protocol.Message
+	done    chan struct{}
+	once    sync.Once
+	started atomic.Bool
 
 	mu      sync.Mutex
 	pending map[string]chan protocol.Message
@@ -52,8 +54,13 @@ func Accept(w http.ResponseWriter, r *http.Request, h Handler) (*Session, error)
 
 // Dial opens a client connection. url may be http(s); the library upgrades it.
 func Dial(ctx context.Context, url string, header http.Header, h Handler) (*Session, error) {
+	return dial(ctx, url, header, h, nil)
+}
+
+func dial(ctx context.Context, url string, header http.Header, h Handler, client *http.Client) (*Session, error) {
 	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
 		HTTPHeader:      header,
+		HTTPClient:      client,
 		CompressionMode: websocket.CompressionDisabled,
 	})
 	if err != nil {
@@ -78,11 +85,16 @@ func newSession(c *websocket.Conn, h Handler) *Session {
 // Done closes when the session is finished.
 func (s *Session) Done() <-chan struct{} { return s.done }
 
-// Close terminates the socket. It is safe to call more than once.
+// Close asks the session to finish. The write loop drains frames already
+// queued (including a final job status) and then closes the socket. It is
+// safe to call more than once. If Serve was never started, the socket is
+// closed here.
 func (s *Session) Close() {
 	s.once.Do(func() {
 		close(s.done)
-		_ = s.ws.Close(websocket.StatusNormalClosure, "")
+		if !s.started.Load() {
+			_ = s.ws.Close(websocket.StatusNormalClosure, "")
+		}
 	})
 }
 
@@ -136,6 +148,7 @@ func (s *Session) Serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer s.Close()
+	s.started.Store(true)
 	go s.writeLoop()
 	go s.watch()
 	go func() {
@@ -213,24 +226,45 @@ func (s *Session) reply(ctx context.Context, req, resp protocol.Message) {
 }
 
 func (s *Session) writeLoop() {
+	defer func() { _ = s.ws.Close(websocket.StatusNormalClosure, "") }()
 	for {
 		select {
 		case <-s.done:
+			s.drainSends()
 			return
 		case msg := <-s.send:
-			b, err := json.Marshal(msg)
-			if err != nil {
-				continue
-			}
-			wctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			err = s.ws.Write(wctx, websocket.MessageText, b)
-			cancel()
-			if err != nil {
+			if err := s.writeMsg(msg); err != nil {
 				s.Close()
 				return
 			}
 		}
 	}
+}
+
+// drainSends writes frames that were queued before Close. Notify only waits
+// for the buffer, so a shutdown status can still be sitting here when the
+// session is asked to finish.
+func (s *Session) drainSends() {
+	for {
+		select {
+		case msg := <-s.send:
+			if err := s.writeMsg(msg); err != nil {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func (s *Session) writeMsg(msg protocol.Message) error {
+	b, err := json.Marshal(msg)
+	if err != nil {
+		return nil
+	}
+	wctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return s.ws.Write(wctx, websocket.MessageText, b)
 }
 
 func (s *Session) watch() {

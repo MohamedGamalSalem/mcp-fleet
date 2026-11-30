@@ -182,9 +182,7 @@ func (a *Agent) session(ctx context.Context) error {
 	}
 	a.readyOnce.Do(func() { close(a.ready) })
 	for _, ev := range a.exec.Jobs.Snapshot() {
-		nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		_ = sess.Notify(nctx, protocol.TypeJobEvent, ev)
-		cancel()
+		a.sendJob(ctx, ev)
 	}
 	go a.heartbeat(ctx, sess)
 	return <-serveErr
@@ -208,15 +206,24 @@ func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
 }
 
 func (a *Agent) emitJob(ev protocol.JobEvent) {
+	// Background, not the caller's context: a SIGTERM has already cancelled
+	// that context, and this send is what records the final status.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a.sendJob(ctx, ev)
+}
+
+// sendJob waits until the relay has applied the status. A notification would
+// only sit in the write buffer, and cancelling the read context closes the
+// TCP connection immediately, so the relay can miss the last event.
+func (a *Agent) sendJob(ctx context.Context, ev protocol.JobEvent) {
 	a.mu.Lock()
 	sess := a.sess
 	a.mu.Unlock()
 	if sess == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	_ = sess.Notify(ctx, protocol.TypeJobEvent, ev)
+	_, _ = sess.Request(ctx, protocol.TypeJobEvent, ev)
 }
 
 func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Message {

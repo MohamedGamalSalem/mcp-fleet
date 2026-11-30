@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -26,7 +27,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "run":
-		if err := run(os.Args[2:]); err != nil {
+		if err := run(os.Args[2:]); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
