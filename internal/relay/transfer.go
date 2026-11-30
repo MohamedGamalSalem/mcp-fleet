@@ -21,10 +21,10 @@ type transferIn struct {
 }
 
 func (s *Server) toolTransfer(ctx context.Context, req *mcp.CallToolRequest, in transferIn) (*mcp.CallToolResult, any, error) {
-	if err := s.authorize(ctx, req, in.FromMachine); err != nil {
+	if err := s.authorize(ctx, req, in.FromMachine, CapTransfer); err != nil {
 		return nil, nil, err
 	}
-	if err := s.authorize(ctx, req, in.ToMachine); err != nil {
+	if err := s.authorize(ctx, req, in.ToMachine, CapTransfer); err != nil {
 		return nil, nil, err
 	}
 	mode := in.Mode

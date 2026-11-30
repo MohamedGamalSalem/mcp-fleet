@@ -15,6 +15,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/limits"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/peer"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/protocol"
@@ -28,9 +30,14 @@ type Server struct {
 	Store *store.Store
 	Hub   *Hub
 	Log   *slog.Logger
+	// PublicURL is the origin clients use, such as https://fleet.example.com.
+	// Empty means the origin is taken from the request, and from
+	// X-Forwarded-Proto / X-Forwarded-Host when the peer is loopback.
+	PublicURL string
 
-	mcp   *mcp.Server
-	limit ipLimit
+	mcp        *mcp.Server
+	limit      ipLimit
+	oauthLimit ipLimit
 }
 
 // New builds a relay server and its MCP tool surface.
@@ -58,34 +65,56 @@ func (s *Server) Handler() http.Handler {
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return s.mcp
 	}, &mcp.StreamableHTTPOptions{Stateless: true})
-	protected := auth.RequireBearerToken(s.verifyClientToken, &auth.RequireBearerTokenOptions{
-		AllowMissingExpiration: true,
-	})(mcpHandler)
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", protected)
+	mux.Handle("/mcp", s.protectMCP(mcpHandler))
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/api/v1/enroll", s.handleEnroll)
 	mux.HandleFunc("/agent/ws", s.handleAgentWS)
+	mux.HandleFunc("/.well-known/oauth-protected-resource", s.handleProtectedResource)
+	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.handleProtectedResource)
+	mux.HandleFunc("/.well-known/oauth-authorization-server", s.handleAuthServerMeta)
+	mux.HandleFunc("/authorize", s.handleAuthorize)
+	mux.HandleFunc("/token", s.handleToken)
+	mux.HandleFunc("/register", s.handleRegister)
+	mux.HandleFunc("/revoke", s.handleRevoke)
 	return mux
 }
 
-func (s *Server) verifyClientToken(ctx context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
+func (s *Server) protectMCP(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		meta := s.origin(r) + "/.well-known/oauth-protected-resource/mcp"
+		auth.RequireBearerToken(s.verifyClientToken, &auth.RequireBearerTokenOptions{
+			AllowMissingExpiration: true,
+			ResourceMetadataURL:    meta,
+		})(next).ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) verifyClientToken(ctx context.Context, raw string, r *http.Request) (*auth.TokenInfo, error) {
 	tok, err := s.Store.AuthenticateToken(raw)
 	if err != nil {
 		return nil, auth.ErrInvalidToken
 	}
-	return &auth.TokenInfo{
+	if tok.Resource != "" && !oauthex.MatchesResource([]string{tok.Resource}, s.resource(r)) {
+		return nil, auth.ErrInvalidToken
+	}
+	info := &auth.TokenInfo{
 		UserID: tok.ID,
 		Scopes: []string{"fleet"},
 		Extra: map[string]any{
-			"name":     tok.Name,
-			"machines": tok.Machines,
+			"name":         tok.Name,
+			"machines":     tok.Machines,
+			"capabilities": tok.Capabilities,
 		},
-	}, nil
+	}
+	if tok.ExpiresAt != nil {
+		info.Expiration = *tok.ExpiresAt
+	}
+	return info, nil
 }
 
 func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +295,7 @@ func (l *ipLimit) allow(key string) bool {
 	return true
 }
 
-func (s *Server) authorize(ctx context.Context, req *mcp.CallToolRequest, machine string) error {
+func (s *Server) authorize(ctx context.Context, req *mcp.CallToolRequest, machine, cap string) error {
 	info := tokenInfo(ctx, req)
 	if info == nil {
 		return errors.New("unauthenticated")
@@ -277,6 +306,10 @@ func (s *Server) authorize(ctx context.Context, req *mcp.CallToolRequest, machin
 	}
 	if !Allows(allow, machine) {
 		return fmt.Errorf("machine %q is not allowed for this token", machine)
+	}
+	raw, _ := info.Extra["capabilities"].(string)
+	if !AllowsCap(raw, machine, cap) {
+		return fmt.Errorf("machine %q does not grant %s", machine, cap)
 	}
 	return nil
 }

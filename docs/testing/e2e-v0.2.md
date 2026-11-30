@@ -1,0 +1,29 @@
+# End-to-end test, OAuth and capability grants
+
+Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. The script is `scripts/e2e.sh`. It is also the Ubuntu job in CI.
+
+## Results
+
+| Check | Result |
+| --- | --- |
+| `go test ./...` and `go vet ./...` | Pass, including the in-process OAuth flow |
+| Plain relay on `127.0.0.1:8787`, two agents, separate roots and configs | Pass |
+| Every tool, 20MB `transfer_file`, job survives client disconnect | Pass |
+| OAuth: DCR public client, PKCE S256, loopback redirect on a different port, approval code, `read` grant, refresh rotation, reuse revokes the family, `/revoke` | Pass |
+| Scoped token, traversal, symlink escape, denylist | Pass |
+| Duplicate live agent | Pass (`already connected`) |
+| Offline machine after SIGTERM | Pass (`offline`) |
+| SIGTERM kills the job child and the relay status is `cancelled` | Pass |
+| Revoked static token | Pass (`401`) |
+| Database and agent config mode `0600` | Pass |
+| `mcp-remote` stdio bridge with a bearer header | Pass (`list_machines`) |
+| `docker compose up --build -d` | Pass. Container logs the cleartext warning. `GET /healthz` on `127.0.0.1:8787` is ok. Enrollment via `compose exec` works. |
+| Caddy `tls internal` on `localhost:8443` in front of that port | Pass. Health and `/.well-known/oauth-authorization-server` over HTTPS with the internal CA. |
+
+## Commands
+
+```bash
+bash scripts/e2e.sh
+```
+
+The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. It then revokes the narrow token, drives `npx mcp-remote`, and repeats the relay through Docker and Caddy.

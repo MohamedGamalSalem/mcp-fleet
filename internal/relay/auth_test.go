@@ -20,14 +20,14 @@ func TestAuthorizeScopes(t *testing.T) {
 	req.Extra = &mcp.RequestExtra{TokenInfo: &auth.TokenInfo{Extra: map[string]any{
 		"machines": []string{"mac-mini"},
 	}}}
-	if err := s.authorize(context.Background(), req, "mac-mini"); err != nil {
+	if err := s.authorize(context.Background(), req, "mac-mini", CapRead); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.authorize(context.Background(), req, "pc"); err == nil {
+	if err := s.authorize(context.Background(), req, "pc", CapRead); err == nil {
 		t.Fatal("expected scope rejection")
 	}
 	bare := &mcp.CallToolRequest{}
-	if err := s.authorize(context.Background(), bare, "mac-mini"); err == nil {
+	if err := s.authorize(context.Background(), bare, "mac-mini", CapRead); err == nil {
 		t.Fatal("expected unauthenticated rejection")
 	}
 }
