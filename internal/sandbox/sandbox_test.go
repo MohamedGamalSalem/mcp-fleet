@@ -85,6 +85,28 @@ func TestDenylist(t *testing.T) {
 	}
 }
 
+func TestResolveThroughSymlinkedRoot(t *testing.T) {
+	real := t.TempDir()
+	parent := t.TempDir()
+	link := filepath.Join(parent, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("symlink not permitted: %v", err)
+	}
+	p := Policy{Roots: []string{link}}
+	got, err := p.Resolve(filepath.Join(link, "a", "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	canon, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(canon, "a", "b.txt")
+	if got != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
 func TestSiblingPrefixIsNotInside(t *testing.T) {
 	parent := t.TempDir()
 	root := filepath.Join(parent, "proj")

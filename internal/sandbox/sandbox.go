@@ -53,15 +53,19 @@ func (p Policy) Resolve(path string) (string, error) {
 	if path == "" {
 		return "", fmt.Errorf("path is empty")
 	}
+	roots, err := canonicalRoots(p.Roots)
+	if err != nil {
+		return "", err
+	}
 	if !filepath.IsAbs(path) {
-		path = filepath.Join(p.Roots[0], path)
+		path = filepath.Join(roots[0], path)
 	}
 	path = filepath.Clean(path)
 	resolved, err := resolveExisting(path)
 	if err != nil {
 		return "", err
 	}
-	if !p.inside(resolved) {
+	if !inside(roots, resolved) {
 		return "", fmt.Errorf("path is outside allowed roots")
 	}
 	if p.denied(resolved) {
@@ -70,25 +74,59 @@ func (p Policy) Resolve(path string) (string, error) {
 	return resolved, nil
 }
 
-func (p Policy) inside(path string) bool {
-	for _, root := range p.Roots {
-		root = filepath.Clean(root)
-		rel, err := filepath.Rel(root, path)
+// canonicalRoots resolves symlinks in each root. macOS temp dirs live under
+// /var, which is a symlink to /private/var, and Windows temp dirs are often
+// reached through an 8.3 short name. The path under test is resolved the
+// same way, so the root has to be too or a path inside the root looks outside.
+func canonicalRoots(roots []string) ([]string, error) {
+	out := make([]string, len(roots))
+	for i, root := range roots {
+		abs, err := filepath.Abs(root)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		if rel == "." {
+		abs = filepath.Clean(abs)
+		if _, err := os.Lstat(abs); err == nil {
+			resolved, err := filepath.EvalSymlinks(abs)
+			if err != nil {
+				return nil, err
+			}
+			abs = filepath.Clean(resolved)
+		}
+		out[i] = abs
+	}
+	return out, nil
+}
+
+func inside(roots []string, path string) bool {
+	for _, root := range roots {
+		if within(root, path) {
 			return true
 		}
-		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			continue
-		}
-		// filepath.Rel on Windows can return a path that still starts with the
-		// volume when the roots differ. Reject anything that is not a descent.
-		if filepath.IsAbs(rel) {
-			continue
-		}
+	}
+	return false
+}
+
+func within(root, path string) bool {
+	root = strings.TrimRight(filepath.Clean(root), string(filepath.Separator))
+	path = filepath.Clean(path)
+	if equalPath(path, root) {
 		return true
+	}
+	prefix := root + string(filepath.Separator)
+	if len(path) <= len(prefix) {
+		return false
+	}
+	return equalPath(path[:len(prefix)], prefix)
+}
+
+func equalPath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	// Windows paths are case-insensitive. Unix paths are not.
+	if os.PathSeparator == '\\' {
+		return strings.EqualFold(a, b)
 	}
 	return false
 }
@@ -132,7 +170,9 @@ func resolveExisting(path string) (string, error) {
 			return "", fmt.Errorf("cannot resolve %s", path)
 		}
 		missing = append([]string{filepath.Base(cur)}, missing...)
-		info, err := os.Lstat(parent)
+		// Stat follows a symlink, so a root that is itself a link to a
+		// directory still counts as a directory. Lstat would not.
+		info, err := os.Stat(parent)
 		if err == nil {
 			if !info.IsDir() {
 				return "", fmt.Errorf("parent is not a directory")
