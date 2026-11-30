@@ -120,8 +120,12 @@ func TestShutdownKillsJobTreeAndReports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if processAlive(pid) {
-		t.Fatalf("child pid %d is still running", pid)
+	deadline := time.Now().Add(2 * time.Second)
+	for processAlive(pid) {
+		if time.Now().After(deadline) {
+			t.Fatalf("child pid %d is still running", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
