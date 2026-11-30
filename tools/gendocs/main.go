@@ -24,21 +24,28 @@ func main() {
 }
 
 func run(path string, check bool) error {
-	body, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	next, err := splice(string(body), relay.ToolsSection())
+	// Git on Windows checks the file out with CRLF. Compare logical lines.
+	body := normalizeNewlines(string(raw))
+	next, err := splice(body, relay.ToolsSection())
 	if err != nil {
 		return err
 	}
-	if next == string(body) {
+	if next == body {
 		return nil
 	}
 	if check {
 		return fmt.Errorf("%s tool table is stale; run: go run ./tools/gendocs", path)
 	}
 	return os.WriteFile(path, []byte(next), 0o644)
+}
+
+func normalizeNewlines(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
 }
 
 func splice(doc, section string) (string, error) {

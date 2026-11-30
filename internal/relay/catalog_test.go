@@ -16,11 +16,13 @@ import (
 )
 
 func TestREADMEToolsCurrent(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), strings.TrimRight(ToolsSection(), "\n")) {
+	body := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	body = strings.ReplaceAll(body, "\r", "\n")
+	if !strings.Contains(body, strings.TrimRight(ToolsSection(), "\n")) {
 		t.Fatal("README tool table is stale; run go run ./tools/gendocs")
 	}
 }
