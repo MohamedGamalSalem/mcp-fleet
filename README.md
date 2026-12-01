@@ -186,6 +186,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `enroll create` | `--name`, `--ttl` (default `15m`), `--db` |
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
+| `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
 
 HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
@@ -251,7 +252,8 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts.
-- The relay log line for a call is the tool name and the machine name.
+- Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
+- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name.
 - A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.
 
 ## Roadmap

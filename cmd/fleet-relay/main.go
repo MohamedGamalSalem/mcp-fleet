@@ -50,6 +50,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "audit":
+		if err := auditCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-version":
 		fmt.Println(version.Version)
 	case "help", "-h", "--help":
@@ -76,12 +81,14 @@ Usage:
   fleet-relay oauth client revoke --id CLIENT
   fleet-relay oauth grant list
   fleet-relay oauth grant revoke --id TOKEN_ID
+  fleet-relay audit list [--limit 50] [--tool NAME] [--machine NAME]
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)
 
-The relay stores token hashes, machine credentials hashes, and job metadata.
-It does not store file contents or command output.
+The relay stores token hashes, machine credentials hashes, job metadata, and a
+redacted audit log of tool calls. It does not store file contents, command
+output, or raw tokens.
 `, version.Version)
 }
 
@@ -502,6 +509,43 @@ func oauthGrantCmd(args []string) error {
 	default:
 		return fmt.Errorf("unknown oauth grant command %q", args[0])
 	}
+}
+
+func auditCmd(args []string) error {
+	if len(args) == 0 || args[0] != "list" {
+		return fmt.Errorf("audit requires list")
+	}
+	fs := flag.NewFlagSet("audit list", flag.ContinueOnError)
+	limit := fs.Int("limit", 50, "maximum rows, newest first")
+	tool := fs.String("tool", "", "tool name")
+	machine := fs.String("machine", "", "machine name")
+	dbPath := fs.String("db", defaultDB(), "sqlite database path")
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(args[1:]); err != nil {
+		return err
+	}
+	st, err := openDB(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	list, err := st.ListAudit(store.AuditFilter{Tool: *tool, Machine: *machine, Limit: *limit})
+	if err != nil {
+		return err
+	}
+	if len(list) == 0 {
+		fmt.Println("(no audit events)")
+		return nil
+	}
+	for _, ev := range list {
+		state := "ok"
+		if !ev.OK {
+			state = "error=" + ev.Error
+		}
+		fmt.Printf("%s\ttoken=%s\tmachine=%s\ttool=%s\t%s\targs=%s\n",
+			ev.CreatedAt.UTC().Format(time.RFC3339), ev.TokenName, ev.Machine, ev.Tool, state, ev.Args)
+	}
+	return nil
 }
 
 func splitList(v string) []string {

@@ -243,6 +243,9 @@ func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Messa
 		if err := protocol.Decode(msg.Payload, &spec); err != nil {
 			return result(protocol.TypeJobStartResult, protocol.Ack{Error: err.Error()})
 		}
+		if err := CheckCommand(spec.Command); err != nil {
+			return result(protocol.TypeJobStartResult, protocol.Ack{Error: err.Error()})
+		}
 		cwd, err := a.exec.cwd(spec.Cwd)
 		if err != nil {
 			return result(protocol.TypeJobStartResult, protocol.Ack{Error: err.Error()})

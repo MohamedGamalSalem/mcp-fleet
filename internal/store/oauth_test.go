@@ -76,4 +76,42 @@ PRAGMA user_version = 1;
 	if _, _, err := s.CreateTokenTTL("kept", []string{"*"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	rows, err := s.ListAudit(AuditFilter{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 0 {
+		t.Fatalf("migrated v1 db has audit rows: %d", len(rows))
+	}
+}
+
+func TestAuditMigrateV2(t *testing.T) {
+	path := t.TempDir() + "/v2.db"
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(schemaV2 + `PRAGMA user_version = 2;`); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.AddAudit(AuditEvent{TokenName: "cursor", Machine: "box", Tool: "run_command", Args: `{"command":"echo hi"}`, OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.ListAudit(AuditFilter{Tool: "run_command", Machine: "box", Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].TokenName != "cursor" || !rows[0].OK {
+		t.Fatalf("rows %+v", rows)
+	}
+	other, err := s.ListAudit(AuditFilter{Tool: "read_file"})
+	if err != nil || len(other) != 0 {
+		t.Fatalf("filter: %v %+v", err, other)
+	}
 }

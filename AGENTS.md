@@ -47,7 +47,7 @@ CGO_ENABLED=0 go build -o fleet-agent ./cmd/fleet-agent
 ## Conventions
 
 - Standard library plus three dependencies: `github.com/modelcontextprotocol/go-sdk`, `github.com/coder/websocket`, `modernc.org/sqlite`.
-- The relay logs tool name and machine name. It does not log tokens, credentials, file bodies, or command output.
+- The relay logs tool name and machine name. It does not log tokens, credentials, file bodies, or command output. Each tool call is also stored in `audit_events` with redacted arguments. `run_command` and `start_job` reject sudo and shutdown commands in `CheckCommand`.
 - Do not replace a live machine socket when a second agent connects with the same name. Reject the newcomer.
 - Agent shutdown must kill job process groups and report the final status before closing the WebSocket.
 - Tokens, refresh tokens, client secrets, and machine credentials are stored as SHA-256. Compare hashes with `crypto/subtle`.

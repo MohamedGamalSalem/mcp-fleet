@@ -1,10 +1,9 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`) and the default block on `sudo` and shutdown commands. The items below are not.
 
 ## Next
 
-- **Redacted audit log.** Every tool call recorded locally (SQLite or JSONL) with secrets redacted, plus a CLI query. Default-block `sudo` and shutdown commands in the command policy at the same time.
 - **Keep-awake and a user service.** While a job runs, stop the machine from sleeping (`caffeinate` / `IOPMAssertion` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux). `fleet-agent service install` writes and loads a launchd or systemd user unit that restarts after a crash.
 - **Interactive PTY sessions.** Tools to start a process, write stdin, read output, list sessions, and kill them. Windows uses ConPTY.
 

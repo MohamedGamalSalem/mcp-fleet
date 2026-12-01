@@ -97,6 +97,20 @@ if [[ "$CFG_MODE" != "600" ]]; then
   exit 1
 fi
 
+echo "== audit log =="
+AUDIT=$($RELAY audit list --limit 200 --db "$DB")
+printf '%s\n' "$AUDIT" | grep -q $'tool=run_command' || { echo "audit missing run_command" >&2; printf '%s\n' "$AUDIT" >&2; exit 1; }
+printf '%s\n' "$AUDIT" | grep -q $'tool=write_file' || { echo "audit missing write_file" >&2; printf '%s\n' "$AUDIT" >&2; exit 1; }
+printf '%s\n' "$AUDIT" | grep -q 'blocked by policy' || { echo "audit missing the command-policy denial" >&2; printf '%s\n' "$AUDIT" >&2; exit 1; }
+if printf '%s\n' "$AUDIT" | grep -q 'alpha beta'; then
+  echo "audit stored a file body" >&2
+  exit 1
+fi
+if printf '%s\n' "$AUDIT" | grep -F -q "$TOKEN_BOTH"; then
+  echo "audit stored a bearer token" >&2
+  exit 1
+fi
+
 $RELAY token revoke --name one --db "$DB"
 REV=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8787/mcp \
   -H "Authorization: Bearer $TOKEN_ONE" -H 'Content-Type: application/json' \

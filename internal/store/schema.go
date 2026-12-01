@@ -1,7 +1,7 @@
 package store
 
-// schemaV2 is the database created for a new file.
-// user_version 1 is the v0.1 schema; migrateV1ToV2 adds the columns and tables below.
+// schemaV2 is the v0.2 table set. A new file is schemaV2 plus the audit
+// table, at user_version 3. user_version 1 is the v0.1 schema.
 const schemaV2 = `
 CREATE TABLE machines (
   id TEXT PRIMARY KEY,
@@ -106,4 +106,18 @@ CREATE TABLE oauth_pending (
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
+`
+
+const auditTables = `
+CREATE TABLE audit_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at INTEGER NOT NULL,
+  token_name TEXT NOT NULL DEFAULT '',
+  machine TEXT NOT NULL DEFAULT '',
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '',
+  ok INTEGER NOT NULL,
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_audit_created ON audit_events(created_at);
 `
