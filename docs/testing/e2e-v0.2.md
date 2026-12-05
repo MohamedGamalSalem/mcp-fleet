@@ -12,6 +12,7 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | OAuth: DCR public client, PKCE S256, loopback redirect on a different port, approval code, `read` grant, refresh rotation, reuse revokes the family, `/revoke` | Pass |
 | Scoped token, traversal, symlink escape, denylist | Pass |
 | Command policy: `sudo`, `shutdown`, `reboot`, and `start_job` with `sudo` | Pass (`blocked by policy`). `echo sudo` still runs. |
+| Interactive terminal | Pass. `start_session` running `cat`, `session_write`, `session_read`, `list_sessions`, and `kill_session`. `sudo` is rejected. |
 | Audit log | Pass. `fleet-relay audit list` recorded `run_command` and `write_file`, included the policy denial, and did not contain the file body or the bearer token. |
 | Duplicate live agent | Pass (`already connected`) |
 | Offline machine after SIGTERM | Pass (`offline`) |

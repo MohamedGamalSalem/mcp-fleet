@@ -35,7 +35,7 @@ The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On th
 | --- | --- |
 | `read` | `read_file`, `list_dir`, `search_files` |
 | `write` | `write_file`, `edit_file` |
-| `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job` |
+| `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job`, `start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session` |
 | `git` | `git_status`, `git_diff` |
 | `transfer` | `transfer_file` on that machine |
 

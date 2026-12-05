@@ -29,7 +29,9 @@ type Executor struct {
 	RequireApproval bool
 	Approver        Approver
 	Jobs            *Jobs
+	Sessions        *Sessions
 	OnJob           func(protocol.JobEvent)
+	OnSession       func(protocol.SessionEvent)
 
 	mu        sync.Mutex
 	transfers map[string]*transferFile

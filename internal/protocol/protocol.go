@@ -28,6 +28,17 @@ const (
 	TypeTransferReadResult  = "transfer_read_result"
 	TypeTransferWrite       = "transfer_write"
 	TypeTransferWriteResult = "transfer_write_result"
+	TypeSessionStart        = "session_start"
+	TypeSessionStartResult  = "session_start_result"
+	TypeSessionWrite        = "session_write"
+	TypeSessionWriteResult  = "session_write_result"
+	TypeSessionRead         = "session_read"
+	TypeSessionReadResult   = "session_read_result"
+	TypeSessionList         = "session_list"
+	TypeSessionListResult   = "session_list_result"
+	TypeSessionKill         = "session_kill"
+	TypeSessionKillResult   = "session_kill_result"
+	TypeSessionEvent        = "session_event"
 )
 
 // TransferModeRelay streams file bytes through the relay, one chunk at a time.
@@ -185,6 +196,64 @@ type TransferWrite struct {
 	Data       []byte `json:"data,omitempty"`
 	Final      bool   `json:"final"`
 	Size       int64  `json:"size"`
+}
+
+// SessionStart opens an interactive terminal. The process lives on the agent.
+type SessionStart struct {
+	ID      string            `json:"id"`
+	Command string            `json:"command"`
+	Cwd     string            `json:"cwd,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	Cols    int               `json:"cols,omitempty"`
+	Rows    int               `json:"rows,omitempty"`
+}
+
+// SessionWrite is bytes for the terminal input.
+type SessionWrite struct {
+	ID   string `json:"id"`
+	Data string `json:"data"`
+}
+
+// SessionRead asks for output at an absolute byte offset.
+type SessionRead struct {
+	ID     string `json:"id"`
+	Offset int    `json:"offset"`
+	Limit  int    `json:"limit,omitempty"`
+}
+
+// SessionOutput is one page of terminal output. The relay does not store it.
+type SessionOutput struct {
+	OK         bool   `json:"ok"`
+	Error      string `json:"error,omitempty"`
+	ID         string `json:"id"`
+	Data       string `json:"data,omitempty"`
+	NextOffset int    `json:"next_offset"`
+	Status     string `json:"status,omitempty"`
+}
+
+// SessionView is metadata for one terminal. It has no output.
+type SessionView struct {
+	OK       bool   `json:"ok"`
+	Error    string `json:"error,omitempty"`
+	ID       string `json:"id"`
+	Command  string `json:"command,omitempty"`
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+}
+
+// SessionList is the agent's current terminals.
+type SessionList struct {
+	OK       bool          `json:"ok"`
+	Error    string        `json:"error,omitempty"`
+	Sessions []SessionView `json:"sessions"`
+}
+
+// SessionEvent reports a terminal status change. It carries no output.
+type SessionEvent struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	ExitCode *int   `json:"exit_code,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // Ack is a generic success or failure reply.
