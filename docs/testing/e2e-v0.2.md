@@ -13,7 +13,7 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | Scoped token, traversal, symlink escape, denylist | Pass |
 | Command policy: `sudo`, `shutdown`, `reboot`, and `start_job` with `sudo` | Pass (`blocked by policy`). `echo sudo` still runs. |
 | Audit log | Pass. `fleet-relay audit list` recorded `run_command` and `write_file`, included the policy denial, and did not contain the file body or the bearer token. |
-| Listener controls | The default `serve` in this script sets neither `--allow` nor `--client-ca`. `go test ./internal/relay` covers an allow list that ignores `X-Forwarded-For`, and a TLS listener that rejects a client without a certificate. |
+| Listener controls | Pass. `--allow 203.0.113.0/24` returned 403 to 127.0.0.1, including when `X-Forwarded-For` named an allowed address. `--allow 127.0.0.1` accepted `list_machines`. `--client-ca` rejected enrollment and an agent run with no client certificate. An agent enrolled with `--tls-cert` and `--tls-key` connected and `run_command` printed `fleet-mtls-marker`. |
 | Duplicate live agent | Pass (`already connected`) |
 | Offline machine after SIGTERM | Pass (`offline`) |
 | SIGTERM kills the job child and the relay status is `cancelled` | Pass |
@@ -31,6 +31,6 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 bash scripts/e2e.sh
 ```
 
-The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. That test includes the command-policy denials (`sudo`, `shutdown`, `reboot`, and `start_job` with `sudo`). The script then reads `fleet-relay audit list` and checks that `run_command` and `write_file` were recorded, that the policy denial is in the log, and that the file body and the bearer token are not. It revokes the narrow token and drives `npx mcp-remote`. This run does not set `--allow` or `--client-ca`.
+The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. That test includes the command-policy denials (`sudo`, `shutdown`, `reboot`, and `start_job` with `sudo`). The script then reads `fleet-relay audit list` and checks that `run_command` and `write_file` were recorded, that the policy denial is in the log, and that the file body and the bearer token are not. It revokes the narrow token and drives `npx mcp-remote`. On separate ports it starts a relay whose `--allow` range excludes the client, then one that includes it, then a relay with `--client-ca`. The default relay on `127.0.0.1:8787` does not set either flag.
 
 The Docker half publishes the relay on `127.0.0.1:8787` with `--public-url https://localhost:8443`. Caddy terminates TLS for that origin and for `https://chatgpt.example:8444`, which proxies to the fake connector's callback. `scripts/fake-web-client` is the hosted-client stand-in: Chrome submits the real approval form, then the official Go SDK and the MCP Inspector call the relay.

@@ -13,7 +13,7 @@ cleanup() {
   if [[ -n "${DOCKER:-}" ]]; then
     $DOCKER compose down >/dev/null 2>&1 || true
   fi
-  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy; do
+  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent; do
     tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
   done
   jobs -p | xargs -r kill >/dev/null 2>&1 || true
@@ -161,6 +161,241 @@ else
   echo "npx is required for the mcp-remote check" >&2
   exit 1
 fi
+
+echo "== source allow list =="
+ALLOW_DENY_DB=$RUN/allow-deny.db
+ALLOW_OK_DB=$RUN/allow-ok.db
+"${TMUX[@]}" new-session -d -s e2e-allow-deny -- bash -c "exec $RELAY serve --listen 127.0.0.1:8791 --db $ALLOW_DENY_DB --allow 203.0.113.0/24 > $LOG/allow-deny.log 2>&1"
+DENY_CODE=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  DENY_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8791/healthz || true)
+  [[ "$DENY_CODE" == "403" ]] && break
+  sleep 0.2
+done
+if [[ "$DENY_CODE" != "403" ]]; then
+  echo "allow list did not refuse 127.0.0.1 (status ${DENY_CODE:-none})" >&2
+  cat "$LOG/allow-deny.log" >&2
+  exit 1
+fi
+SPOOF=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8791/healthz || true)
+if [[ "$SPOOF" != "403" ]]; then
+  echo "X-Forwarded-For bypassed the allow list (status $SPOOF)" >&2
+  exit 1
+fi
+"${TMUX[@]}" new-session -d -s e2e-allow-ok -- bash -c "exec $RELAY serve --listen 127.0.0.1:8793 --db $ALLOW_OK_DB --allow 127.0.0.1 > $LOG/allow-ok.log 2>&1"
+OK_CODE=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  OK_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8793/healthz || true)
+  [[ "$OK_CODE" == "200" ]] && break
+  sleep 0.2
+done
+if [[ "$OK_CODE" != "200" ]]; then
+  echo "allow list did not accept 127.0.0.1 (status ${OK_CODE:-none})" >&2
+  cat "$LOG/allow-ok.log" >&2
+  exit 1
+fi
+$RELAY token create --name allow --machines '*' --db "$ALLOW_OK_DB" > "$LOG/token-allow.txt"
+TOKEN_ALLOW=$(sed -n 's/^client token: //p' "$LOG/token-allow.txt")
+mkdir -p "$RUN/calltool"
+cat > "$RUN/calltool/go.mod" <<'EOF'
+module e2ecall
+
+go 1.25.0
+
+require github.com/modelcontextprotocol/go-sdk v1.9.0
+EOF
+cat > "$RUN/calltool/main.go" <<'EOF'
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+type bearer struct {
+	base  http.RoundTripper
+	token string
+}
+
+func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if b.token != "" {
+		r.Header.Set("Authorization", "Bearer "+b.token)
+	}
+	base := b.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(r)
+}
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var httpClient *http.Client
+	if certFile := os.Getenv("CERT"); certFile != "" {
+		pair, err := tls.LoadX509KeyPair(certFile, os.Getenv("KEY"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		pemBytes, err := os.ReadFile(os.Getenv("CA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemBytes) {
+			fmt.Fprintln(os.Stderr, "CA file has no certificates")
+			os.Exit(1)
+		}
+		httpClient = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{
+			MinVersion:   tls.VersionTLS12,
+			RootCAs:      pool,
+			Certificates: []tls.Certificate{pair},
+		}}}
+	}
+	var base http.RoundTripper
+	if httpClient != nil {
+		base = httpClient.Transport
+	}
+	httpClient = &http.Client{Transport: bearer{base: base, token: os.Getenv("TOKEN")}}
+	client := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:   os.Getenv("URL"),
+		HTTPClient: httpClient,
+	}, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer session.Close()
+	tool := os.Getenv("TOOL")
+	if tool == "" {
+		tool = "list_machines"
+	}
+	var args map[string]any
+	if raw := os.Getenv("ARGS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &args); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	var b strings.Builder
+	for _, c := range res.Content {
+		if t, ok := c.(*mcp.TextContent); ok {
+			b.WriteString(t.Text)
+		}
+	}
+	if res.IsError {
+		fmt.Fprintln(os.Stderr, b.String())
+		os.Exit(1)
+	}
+	if need := os.Getenv("NEED"); need != "" && !strings.Contains(b.String(), need) {
+		fmt.Fprintln(os.Stderr, b.String())
+		os.Exit(1)
+	}
+	fmt.Println("call ok")
+}
+EOF
+(cd "$RUN/calltool" && go mod tidy)
+(cd "$RUN/calltool" && URL=http://127.0.0.1:8793/mcp TOKEN="$TOKEN_ALLOW" go run .) >/dev/null
+"${TMUX[@]}" kill-session -t e2e-allow-deny >/dev/null 2>&1 || true
+"${TMUX[@]}" kill-session -t e2e-allow-ok >/dev/null 2>&1 || true
+
+echo "== client certificates =="
+if ! command -v openssl >/dev/null; then
+  echo "openssl is required" >&2
+  exit 1
+fi
+CERT=$RUN/cert
+mkdir -p "$CERT" "$RUN/mtlsbox"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$CERT/ca.key" -out "$CERT/ca.crt" -subj "/CN=fleet-e2e-ca" -days 1 >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -keyout "$CERT/server.key" -out "$CERT/server.csr" -subj "/CN=localhost" >/dev/null 2>&1
+printf 'subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\n' > "$CERT/server.ext"
+openssl x509 -req -in "$CERT/server.csr" -CA "$CERT/ca.crt" -CAkey "$CERT/ca.key" -CAcreateserial -out "$CERT/server.crt" -days 1 -extfile "$CERT/server.ext" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -keyout "$CERT/client.key" -out "$CERT/client.csr" -subj "/CN=fleet-agent" >/dev/null 2>&1
+printf 'extendedKeyUsage=clientAuth\n' > "$CERT/client.ext"
+openssl x509 -req -in "$CERT/client.csr" -CA "$CERT/ca.crt" -CAkey "$CERT/ca.key" -CAcreateserial -out "$CERT/client.crt" -days 1 -extfile "$CERT/client.ext" >/dev/null 2>&1
+MTLS_DB=$RUN/mtls.db
+"${TMUX[@]}" new-session -d -s e2e-mtls -- bash -c "exec $RELAY serve --listen 127.0.0.1:8792 --db $MTLS_DB --tls-cert $CERT/server.crt --tls-key $CERT/server.key --client-ca $CERT/ca.crt > $LOG/mtls.log 2>&1"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  grep -q 'client certificates required' "$LOG/mtls.log" 2>/dev/null && break
+  sleep 0.2
+done
+grep -q 'client certificates required' "$LOG/mtls.log"
+$RELAY enroll create --name nocert --db "$MTLS_DB" > "$LOG/enroll-nocert.txt"
+CODE_NO=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-nocert.txt")
+set +e
+$AGENT enroll --relay https://127.0.0.1:8792 --code "$CODE_NO" --name nocert --root "$RUN/mtlsbox" --config "$RUN/cfg/nocert.json" --tls-ca "$CERT/ca.crt" > "$LOG/enroll-nocert-agent.txt" 2>&1
+NOCERT_ENROLL=$?
+set -e
+if [[ "$NOCERT_ENROLL" == "0" ]]; then
+  echo "enrollment without a client certificate was accepted" >&2
+  cat "$LOG/enroll-nocert-agent.txt" >&2
+  exit 1
+fi
+if ! grep -Eq 'certificate required|bad certificate|handshake' "$LOG/enroll-nocert-agent.txt"; then
+  echo "enrollment without a client certificate failed for an unexpected reason" >&2
+  cat "$LOG/enroll-nocert-agent.txt" >&2
+  exit 1
+fi
+$RELAY enroll create --name mtlsbox --db "$MTLS_DB" > "$LOG/enroll-mtls.txt"
+CODE_M=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-mtls.txt")
+$AGENT enroll --relay https://127.0.0.1:8792 --code "$CODE_M" --name mtlsbox --root "$RUN/mtlsbox" \
+  --config "$RUN/cfg/mtlsbox.json" \
+  --tls-cert "$CERT/client.crt" --tls-key "$CERT/client.key" --tls-ca "$CERT/ca.crt"
+python3 - "$RUN/cfg/mtlsbox.json" "$RUN/cfg/mtls-nocert.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+cfg.pop("tls_cert", None)
+cfg.pop("tls_key", None)
+json.dump(cfg, open(sys.argv[2], "w"))
+PY
+"${TMUX[@]}" new-session -d -s e2e-mtls-nocert -- bash -c "exec $AGENT run --config $RUN/cfg/mtls-nocert.json > $LOG/mtls-nocert.log 2>&1"
+sleep 1.5
+if ! grep -Eq 'certificate required|bad certificate|handshake' "$LOG/mtls-nocert.log"; then
+  echo "agent without a client certificate was not rejected" >&2
+  cat "$LOG/mtls-nocert.log" >&2
+  exit 1
+fi
+"${TMUX[@]}" kill-session -t e2e-mtls-nocert >/dev/null 2>&1 || true
+"${TMUX[@]}" new-session -d -s e2e-mtls-agent -- bash -c "exec $AGENT run --config $RUN/cfg/mtlsbox.json > $LOG/mtls-agent.log 2>&1"
+$RELAY token create --name mtls --machines mtlsbox --db "$MTLS_DB" > "$LOG/token-mtls.txt"
+TOKEN_MTLS=$(sed -n 's/^client token: //p' "$LOG/token-mtls.txt")
+MTLS_ARGS=$(printf '{"machine":"mtlsbox","command":"echo fleet-mtls-marker","cwd":"%s"}' "$RUN/mtlsbox")
+CLIENT_CERT=$CERT/client.crt
+CLIENT_KEY=$CERT/client.key
+CLIENT_CA=$CERT/ca.crt
+MTLS_OK=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  if (cd "$RUN/calltool" && URL=https://127.0.0.1:8792/mcp TOKEN="$TOKEN_MTLS" TOOL=run_command ARGS="$MTLS_ARGS" NEED=fleet-mtls-marker CERT="$CLIENT_CERT" KEY="$CLIENT_KEY" CA="$CLIENT_CA" go run .); then
+    MTLS_OK=1
+    break
+  fi
+  sleep 0.4
+done
+if [[ -z "$MTLS_OK" ]]; then
+  echo "agent with a client certificate did not run the tool" >&2
+  cat "$LOG/mtls.log" "$LOG/mtls-agent.log" >&2
+  exit 1
+fi
+"${TMUX[@]}" kill-session -t e2e-mtls >/dev/null 2>&1 || true
+"${TMUX[@]}" kill-session -t e2e-mtls-agent >/dev/null 2>&1 || true
 
 echo "== docker + caddy =="
 "${TMUX[@]}" kill-session -t e2e-relay >/dev/null 2>&1 || true

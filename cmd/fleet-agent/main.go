@@ -105,7 +105,11 @@ func enroll(args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	id, cred, err := agent.EnrollRemote(ctx, *relay, *code, *name)
+	httpClient, err := (agent.Config{TLSCert: *tlsCert, TLSKey: *tlsKey, TLSCA: *tlsCA}).HTTPClient()
+	if err != nil {
+		return err
+	}
+	id, cred, err := agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
 	if err != nil {
 		return err
 	}

@@ -79,7 +79,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		ready: make(chan struct{}),
 	}
 	a.exec.OnJob = a.emitJob
-	client, err := cfg.tlsHTTPClient()
+	client, err := cfg.HTTPClient()
 	if err != nil {
 		return nil, err
 	}

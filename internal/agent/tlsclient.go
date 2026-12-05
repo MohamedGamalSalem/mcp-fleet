@@ -8,9 +8,9 @@ import (
 	"os"
 )
 
-// tlsHTTPClient is the client the agent uses when it must present a
+// HTTPClient is the client the agent uses when it must present a
 // certificate or trust a private relay CA. Nil means the default client.
-func (c Config) tlsHTTPClient() (*http.Client, error) {
+func (c Config) HTTPClient() (*http.Client, error) {
 	if c.TLSCert == "" && c.TLSKey == "" && c.TLSCA == "" {
 		return nil, nil
 	}
