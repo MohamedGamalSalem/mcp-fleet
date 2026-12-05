@@ -40,6 +40,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "devices":
+		if err := devicesCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "machine":
 		if err := machineCmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -81,6 +86,9 @@ Usage:
   fleet-relay enroll create --name MACHINE [--ttl 15m]
   fleet-relay machine list
   fleet-relay machine revoke --name MACHINE
+  fleet-relay devices list
+  fleet-relay devices approve CODE
+  fleet-relay devices revoke --name MACHINE
   fleet-relay oauth code [--ttl 15m]
   fleet-relay oauth client list
   fleet-relay oauth client revoke --id CLIENT
@@ -348,6 +356,41 @@ func enrollCmd(args []string) error {
 	return nil
 }
 
+func devicesCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("devices requires list, approve, or revoke")
+	}
+	switch args[0] {
+	case "list":
+		return machineCmd(append([]string{"list"}, args[1:]...))
+	case "revoke":
+		return machineCmd(append([]string{"revoke"}, args[1:]...))
+	case "approve":
+		fs := flag.NewFlagSet("devices approve", flag.ContinueOnError)
+		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		fs.SetOutput(os.Stderr)
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if fs.NArg() != 1 {
+			return fmt.Errorf("devices approve requires the pairing code")
+		}
+		st, err := openDB(*dbPath)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		id, err := st.ApprovePairing(fs.Arg(0))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("approved %s\n", id)
+		return nil
+	default:
+		return fmt.Errorf("unknown devices command %q", args[0])
+	}
+}
+
 func machineCmd(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("machine requires list or revoke")
@@ -404,7 +447,7 @@ func machineCmd(args []string) error {
 		if err := st.RevokeMachine(*name); err != nil {
 			return err
 		}
-		fmt.Printf("revoked %s\nThe running relay drops the socket on the next heartbeat or tool call.\n", *name)
+		fmt.Printf("revoked %s\nThe running relay drops the socket within a second.\n", *name)
 		return nil
 	default:
 		return fmt.Errorf("unknown machine command %q", args[0])

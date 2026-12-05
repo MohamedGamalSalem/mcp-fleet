@@ -11,9 +11,9 @@ LOG=$RUN/logs
 mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
 cleanup() {
   if [[ -n "${DOCKER:-}" ]]; then
-    $DOCKER compose down >/dev/null 2>&1 || true
+    $DOCKER compose down -v >/dev/null 2>&1 || true
   fi
-  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent; do
+  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent e2e-pair; do
     tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
   done
   jobs -p | xargs -r kill >/dev/null 2>&1 || true
@@ -167,6 +167,54 @@ if [[ "$REV" != "401" ]]; then
   echo "revoked token status $REV" >&2
   exit 1
 fi
+
+echo "== device pairing =="
+PAIR_CFG=$RUN/cfg/pairbox.json
+$AGENT enroll --relay http://127.0.0.1:8787 --name pairbox --root "$RUN/laptop" --config "$PAIR_CFG" > "$LOG/pair.txt" 2>&1 &
+PAIR_PID=$!
+PAIR_CODE=""
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20; do
+  PAIR_CODE=$(sed -n 's/^pairing code: //p' "$LOG/pair.txt")
+  [[ -n "$PAIR_CODE" ]] && break
+  sleep 0.2
+done
+if [[ -z "$PAIR_CODE" ]]; then
+  echo "agent did not print a pairing code" >&2
+  cat "$LOG/pair.txt" >&2
+  exit 1
+fi
+$RELAY devices approve --db "$DB" "$PAIR_CODE" >/dev/null
+wait "$PAIR_PID"
+grep -q 'enrolled pairbox' "$LOG/pair.txt" || { echo "pairing did not finish" >&2; cat "$LOG/pair.txt" >&2; exit 1; }
+PAIR_CRED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["credential"])' "$PAIR_CFG")
+if grep -a -F -q "$PAIR_CRED" "$DB" || grep -a -F -q "$PAIR_CODE" "$DB"; then
+  echo "database stored the device token or the pairing code" >&2
+  exit 1
+fi
+"${TMUX[@]}" new-session -d -s e2e-pair -- bash -c "exec $AGENT run --config $PAIR_CFG > $LOG/pair-agent.log 2>&1"
+sleep 0.8
+$RELAY token create --name pair --machines pairbox --db "$DB" > "$LOG/token-pair.txt"
+TOKEN_PAIR=$(sed -n 's/^client token: //p' "$LOG/token-pair.txt")
+FLEET_E2E_PAIR=1 \
+FLEET_E2E_URL=http://127.0.0.1:8787 \
+FLEET_E2E_PAIR_TOKEN="$TOKEN_PAIR" \
+FLEET_E2E_PAIR_ROOT="$RUN/laptop" \
+  go test -tags e2e -count=1 -timeout 60s -run TestPairedCommand ./internal/e2e
+$RELAY devices revoke --name pairbox --db "$DB" >/dev/null
+DROPPED=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if grep 'agent disconnected' "$LOG/relay.log" | grep -q 'machine=pairbox'; then
+    DROPPED=1
+    break
+  fi
+  sleep 0.3
+done
+if [[ -z "$DROPPED" ]]; then
+  echo "revoke did not drop the paired agent" >&2
+  grep pairbox "$LOG/relay.log" >&2 || true
+  exit 1
+fi
+"${TMUX[@]}" kill-session -t e2e-pair >/dev/null 2>&1 || true
 
 echo "== docker sandbox =="
 if docker info >/dev/null 2>&1; then
@@ -510,6 +558,7 @@ services:
   relay:
     command: ["serve", "--listen", ":8787", "--db", "/data/fleet.db", "--public-url", "https://localhost:8443"]
 EOF
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down -v >/dev/null 2>&1 || true
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true

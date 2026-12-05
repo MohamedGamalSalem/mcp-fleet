@@ -146,7 +146,10 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(schemaV2 + auditTables + sessionTables); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 1:
 		if err := s.migrateV1ToV2(); err != nil {
 			return err
@@ -157,7 +160,10 @@ func (s *Store) migrate() error {
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 2:
 		if err := s.migrateV2ToV3(); err != nil {
 			return err
@@ -165,15 +171,26 @@ func (s *Store) migrate() error {
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 3:
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 4:
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 5:
+		return s.migrateV5ToV6()
+	case 6:
 		return nil
 	default:
 		return fmt.Errorf("unsupported database version %d", v)
@@ -225,6 +242,30 @@ func (s *Store) migrateV4ToV5() error {
 		  expires_at INTEGER NOT NULL
 		)`,
 		`PRAGMA user_version = 5`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) migrateV5ToV6() error {
+	stmts := []string{
+		`CREATE TABLE pairing_codes (
+		  id TEXT PRIMARY KEY,
+		  code_hash BLOB NOT NULL UNIQUE,
+		  machine_name TEXT NOT NULL,
+		  credential_hash BLOB NOT NULL,
+		  hostname TEXT NOT NULL DEFAULT '',
+		  os TEXT NOT NULL DEFAULT '',
+		  arch TEXT NOT NULL DEFAULT '',
+		  created_at INTEGER NOT NULL,
+		  expires_at INTEGER NOT NULL,
+		  approved_at INTEGER
+		)`,
+		`PRAGMA user_version = 6`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {

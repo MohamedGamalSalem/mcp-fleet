@@ -92,6 +92,9 @@ func (s *Server) Handler() http.Handler {
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
 	mux.HandleFunc("/api/v1/enroll", s.handleEnroll)
+	mux.HandleFunc("/api/v1/pair", s.handlePair)
+	mux.HandleFunc("/admin/pair", s.handlePairAdmin)
+	mux.HandleFunc("/admin/pair/", s.handlePairAdmin)
 	mux.HandleFunc("/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("/.well-known/oauth-protected-resource", s.handleProtectedResource)
 	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.handleProtectedResource)
@@ -219,8 +222,32 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		s.Log.Warn("touch machine", "machine", m.Name, "error", err)
 	}
 	go s.pumpHeartbeat(sess)
+	go s.watchRevoke(m.Name, sess)
 	if err := sess.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
 		s.Log.Info("agent disconnected", "machine", m.Name, "error", err.Error())
+	}
+}
+
+// watchRevoke closes the live socket soon after the machine is revoked,
+// including when the revoke was written by another process.
+func (s *Server) watchRevoke(name string, sess *peer.Session) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-sess.Done():
+			return
+		case <-t.C:
+			m, err := s.Store.GetMachine(name)
+			if err == nil && m.RevokedAt != nil {
+				if s.Hub.Online(name) {
+					s.Hub.Close(name)
+				} else {
+					sess.Close()
+				}
+				return
+			}
+		}
 	}
 }
 
