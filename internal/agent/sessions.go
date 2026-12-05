@@ -104,7 +104,12 @@ func (s *Sessions) pump(sess *session, onEvent func(protocol.SessionEvent)) {
 		close(readDone)
 	}()
 	waitErr := sess.con.Wait()
-	// Closing the terminal unblocks the reader if the host kept the pipe open.
+	select {
+	case <-readDone:
+	case <-time.After(2 * time.Second):
+	}
+	// Close after the reader has had a chance to drain. Closing first drops
+	// bytes still sitting in the ConPTY pipe.
 	_ = sess.con.Close()
 	select {
 	case <-readDone:

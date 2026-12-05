@@ -38,12 +38,13 @@ func TestStartEcho(t *testing.T) {
 		con.Kill()
 		t.Fatal("process did not exit")
 	}
-	con.Close()
 	select {
 	case <-done:
 	case <-time.After(2 * time.Second):
-		t.Fatal("read did not finish")
+		con.Close()
+		<-done
 	}
+	con.Close()
 	if !bytes.Contains(buf.Bytes(), []byte("fleet-pty")) {
 		t.Fatalf("output %q", buf.String())
 	}

@@ -39,20 +39,25 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 	_ = syscall.SetHandleInformation(outRead, handleFlagInherit, 0)
 
 	hpc, err := createPseudoConsole(cols, rows, inRead, outWrite)
-	syscall.CloseHandle(inRead)
-	syscall.CloseHandle(outWrite)
 	if err != nil {
+		syscall.CloseHandle(inRead)
 		syscall.CloseHandle(inWrite)
 		syscall.CloseHandle(outRead)
+		syscall.CloseHandle(outWrite)
 		return nil, err
 	}
 	proc, err := createWithConsole(cmd, hpc)
 	if err != nil {
 		closePseudoConsole(hpc)
+		syscall.CloseHandle(inRead)
 		syscall.CloseHandle(inWrite)
 		syscall.CloseHandle(outRead)
+		syscall.CloseHandle(outWrite)
 		return nil, err
 	}
+	// ConPTY duplicated these. Close them so the process exit can surface as EOF.
+	syscall.CloseHandle(inRead)
+	syscall.CloseHandle(outWrite)
 	in := &handleFile{h: inWrite}
 	out := &handleFile{h: outRead}
 	return &Console{
@@ -60,12 +65,12 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 		w: in,
 		wait: func() error {
 			_, err := syscall.WaitForSingleObject(proc, syscall.INFINITE)
+			// Closing the pseudoconsole flushes output and closes the read pipe.
 			closePseudoConsole(hpc)
 			syscall.CloseHandle(proc)
 			return err
 		},
 		kill: func() {
-			out.cancel()
 			_ = syscall.TerminateProcess(proc, 1)
 		},
 	}, nil
@@ -123,7 +128,8 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		return 0, fmt.Errorf("InitializeProcThreadAttributeList: %v", err)
 	}
 	defer del.Call(alloc)
-	r, _, err = update.Call(alloc, 0, procThreadAttributePseudo, uintptr(unsafe.Pointer(&hpc)), unsafe.Sizeof(hpc), 0, 0)
+	// lpValue is the HPCON itself. The API copies sizeof(HPCON) bytes from that address.
+	r, _, err = update.Call(alloc, 0, procThreadAttributePseudo, uintptr(hpc), unsafe.Sizeof(hpc), 0, 0)
 	if r == 0 {
 		return 0, fmt.Errorf("UpdateProcThreadAttribute: %v", err)
 	}
@@ -136,10 +142,6 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 	if err != nil {
 		return 0, err
 	}
-	app, err := syscall.UTF16PtrFromString(cmd.Path)
-	if err != nil {
-		return 0, err
-	}
 	var dir *uint16
 	if cmd.Dir != "" {
 		dir, err = syscall.UTF16PtrFromString(cmd.Dir)
@@ -148,15 +150,15 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		}
 	}
 	si := startupInfoEx{}
-	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Cb = uint32(unsafe.Sizeof(syscall.StartupInfo{}) + unsafe.Sizeof(uintptr(0)))
 	si.attr = alloc
 	var pi syscall.ProcessInformation
 	err = syscall.CreateProcess(
-		app,
+		nil,
 		cmdLine,
 		nil,
 		nil,
-		true,
+		false,
 		extendedStartupInfoPresent|createUnicodeEnvironment,
 		envBlock(cmd.Env),
 		dir,
