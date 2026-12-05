@@ -50,7 +50,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH]
+  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH] [--tls-cert file --tls-key file] [--tls-ca file]
   fleet-agent run [--config PATH] [--approval]
   fleet-agent print-service systemd|launchd [--config PATH]
 
@@ -87,12 +87,18 @@ func enroll(args []string) error {
 	var roots stringList
 	fs.Var(&roots, "root", "allowed root directory (repeatable)")
 	approval := fs.Bool("approval", false, "require approval for mutating tools and commands")
+	tlsCert := fs.String("tls-cert", "", "client certificate presented to the relay")
+	tlsKey := fs.String("tls-key", "", "private key for --tls-cert")
+	tlsCA := fs.String("tls-ca", "", "PEM CA for the relay certificate")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *relay == "" || *code == "" || *name == "" || len(roots) == 0 {
 		return fmt.Errorf("--relay, --code, --name, and at least one --root are required")
+	}
+	if (*tlsCert == "") != (*tlsKey == "") {
+		return fmt.Errorf("--tls-cert and --tls-key must be set together")
 	}
 	path, err := configPath(*config)
 	if err != nil {
@@ -110,6 +116,9 @@ func enroll(args []string) error {
 		Credential:      cred,
 		AllowedRoots:    []string(roots),
 		RequireApproval: *approval,
+		TLSCert:         *tlsCert,
+		TLSKey:          *tlsKey,
+		TLSCA:           *tlsCA,
 	}
 	if err := agent.SaveConfig(path, cfg); err != nil {
 		return err

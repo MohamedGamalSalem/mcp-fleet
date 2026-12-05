@@ -14,7 +14,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 
 ## Commands
 
-- `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db`
+- `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db` (`--allow CIDR`, `--client-ca file` with `--tls-cert`)
 - `fleet-relay oauth code` then the client adds `https://<host>/mcp`
 - `fleet-relay token create --name NAME --machines a,b` for a static bearer token
 - `fleet-relay oauth client list` and `fleet-relay oauth grant revoke --id ID`

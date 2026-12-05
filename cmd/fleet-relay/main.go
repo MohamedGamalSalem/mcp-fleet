@@ -69,7 +69,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
-  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--public-url https://host] [--tls-cert file] [--tls-key file]
+  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--public-url https://host] [--tls-cert file] [--tls-key file] [--client-ca file] [--allow CIDR]
   fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]
   fleet-relay token list
   fleet-relay token revoke --name NAME
@@ -112,13 +112,22 @@ func serve(args []string) error {
 	dbPath := fs.String("db", defaultDB(), "sqlite database path")
 	cert := fs.String("tls-cert", "", "TLS certificate file")
 	key := fs.String("tls-key", "", "TLS private key file")
+	clientCA := fs.String("client-ca", "", "PEM CA that must sign the client certificate")
 	publicURL := fs.String("public-url", "", "origin clients use, such as https://fleet.example.com")
+	var allow []string
+	fs.Func("allow", "source IP or CIDR that may connect (repeatable; omit to allow every source)", func(v string) error {
+		allow = append(allow, v)
+		return nil
+	})
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if (*cert == "") != (*key == "") {
 		return fmt.Errorf("tls-cert and tls-key must be set together")
+	}
+	if *clientCA != "" && *cert == "" {
+		return fmt.Errorf("client-ca requires tls-cert and tls-key")
 	}
 	st, err := openDB(*dbPath)
 	if err != nil {
@@ -128,10 +137,20 @@ func serve(args []string) error {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	srv := relay.New(st, log)
 	srv.PublicURL = strings.TrimRight(*publicURL, "/")
+	allowed, err := relay.ParseAllowList(allow)
+	if err != nil {
+		return err
+	}
+	srv.Allow = allowed
+	tlsCfg, err := relay.ServerTLS(*cert, *key, *clientCA)
+	if err != nil {
+		return err
+	}
 	httpSrv := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         tlsCfg,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -143,6 +162,12 @@ func serve(args []string) error {
 	}()
 	if *cert == "" && relay.InsecureListen(*listen) {
 		log.Error("TLS is off and the listen address is not loopback. Bearer tokens and enrollment codes will travel in cleartext. Bind to 127.0.0.1 or set --tls-cert and --tls-key. Put a reverse proxy such as Caddy in front before exposing this port.")
+	}
+	if len(allow) > 0 {
+		log.Info("source allow list", "entries", strings.Join(allow, ","))
+	}
+	if *clientCA != "" {
+		log.Info("client certificates required", "ca", *clientCA)
 	}
 	log.Info("relay listening", "addr", *listen, "mcp", "/mcp", "db", *dbPath)
 	if *cert != "" {

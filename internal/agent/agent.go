@@ -29,8 +29,9 @@ type Agent struct {
 
 	exec *Executor
 
-	mu   sync.Mutex
-	sess *peer.Session
+	mu         sync.Mutex
+	sess       *peer.Session
+	httpClient *http.Client
 
 	ready     chan struct{}
 	readyOnce sync.Once
@@ -78,6 +79,11 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		ready: make(chan struct{}),
 	}
 	a.exec.OnJob = a.emitJob
+	client, err := cfg.tlsHTTPClient()
+	if err != nil {
+		return nil, err
+	}
+	a.httpClient = client
 	return a, nil
 }
 
@@ -124,7 +130,7 @@ func (a *Agent) session(ctx context.Context) error {
 	a.exec.Approver = a.Approver
 	a.exec.RequireApproval = a.Config.RequireApproval
 	header := http.Header{"Authorization": []string{"Bearer " + a.Config.Credential}}
-	sess, err := peer.Dial(ctx, wsURL, header, a.handle)
+	sess, err := peer.DialClient(ctx, wsURL, header, a.handle, a.httpClient)
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,9 @@ type Config struct {
 	Denylist               []string `json:"denylist,omitempty"`
 	RequireApproval        bool     `json:"require_approval"`
 	DisableDefaultDenylist bool     `json:"disable_default_denylist,omitempty"`
+	TLSCert                string   `json:"tls_cert,omitempty"`
+	TLSKey                 string   `json:"tls_key,omitempty"`
+	TLSCA                  string   `json:"tls_ca,omitempty"`
 }
 
 // DefaultConfigPath is $XDG config / Library / AppData plus mcp-fleet/agent.json.

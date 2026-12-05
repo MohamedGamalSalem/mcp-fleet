@@ -1,6 +1,6 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`) and the default block on `sudo` and shutdown commands. The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, and the optional listener controls (`--allow`, `--client-ca`). The items below are not.
 
 ## Next
 
@@ -19,7 +19,6 @@ OAuth 2.1 for MCP clients, including per-machine capability grants and optional 
 - **Tray / menu-bar app and a checksum-verified one-line installer.**
 - **Telegram and Slack chat bridge.** A chat client as another front end on the same relay.
 - **GitHub ephemeral runners as a device type.** A machine that exists for one job and then goes away.
-- **Optional mTLS or an IP allow-list** on the relay listener.
 - **Web dashboard.** Connected machines, token revocation, and job metadata. Job logs stay on the agent.
 
 ## Later
