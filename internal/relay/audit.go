@@ -100,20 +100,32 @@ func machineFromArgs(raw json.RawMessage) string {
 func (s *Server) machineForJob(tool string, raw json.RawMessage) string {
 	switch tool {
 	case "job_status", "job_logs", "cancel_job":
+		var m struct {
+			ID string `json:"job_id"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+			return ""
+		}
+		job, err := s.Store.GetJob(m.ID)
+		if err != nil {
+			return ""
+		}
+		return job.Machine
+	case "session_write", "session_read", "kill_session":
+		var m struct {
+			ID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+			return ""
+		}
+		sess, err := s.Store.GetSession(m.ID)
+		if err != nil {
+			return ""
+		}
+		return sess.Machine
 	default:
 		return ""
 	}
-	var m struct {
-		ID string `json:"job_id"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
-		return ""
-	}
-	job, err := s.Store.GetJob(m.ID)
-	if err != nil {
-		return ""
-	}
-	return job.Machine
 }
 
 func firstText(res *mcp.CallToolResult) string {

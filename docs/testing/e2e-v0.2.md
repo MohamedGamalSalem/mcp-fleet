@@ -12,7 +12,10 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | OAuth: DCR public client, PKCE S256, loopback redirect on a different port, approval code, `read` grant, refresh rotation, reuse revokes the family, `/revoke` | Pass |
 | Scoped token, traversal, symlink escape, denylist | Pass |
 | Command policy: `sudo`, `shutdown`, `reboot`, and `start_job` with `sudo` | Pass (`blocked by policy`). `echo sudo` still runs. |
+| Interactive terminal | Pass. `start_session` running `cat`, `session_write`, `session_read`, `list_sessions`, and `kill_session`. `sudo` is rejected. |
 | Audit log | Pass. `fleet-relay audit list` recorded `run_command` and `write_file`, included the policy denial, and did not contain the file body or the bearer token. |
+| Keep-awake | Pass. The laptop agent log contained a `keep-awake` line while commands and jobs ran. |
+| Service unit text | Pass. `print-service systemd` has `Restart=on-failure`, `print-service launchd` has `SuccessfulExit`, and `print-service task` has `LogonTrigger` and `RestartOnFailure`. The live script does not load the user unit. |
 | Tool catalog | Pass. `search_tools` with `git diff` returned `git_diff`. `fleet-relay catalog hide` and `catalog alias` wrote `catalog.json` mode `0600`, and `catalog list` showed `git_diff` hidden and `sh` as an alias of `run_command`. |
 | Duplicate live agent | Pass (`already connected`) |
 | Offline machine after SIGTERM | Pass (`offline`) |
@@ -31,6 +34,6 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 bash scripts/e2e.sh
 ```
 
-The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. That test includes the command-policy denials (`sudo`, `shutdown`, `reboot`, and `start_job` with `sudo`) and a `search_tools` query. The script then hides `git_diff` and aliases `run_command` to `sh` in a catalog file, reads `fleet-relay audit list`, and checks that `run_command` and `write_file` were recorded, that the policy denial is in the log, and that the file body and the bearer token are not. It revokes the narrow token and drives `npx mcp-remote`.
+The script builds `fleet-relay` and `fleet-agent`, enrolls `laptop` and `workstation`, creates a both-machines token and a laptop-only token with `--grant`, prints an approval code, and runs `go test -tags e2e ./internal/e2e`. That test includes the command-policy denials (`sudo`, `shutdown`, `reboot`, and `start_job` with `sudo`), an interactive terminal, and a `search_tools` query. The script then checks `print-service` for the systemd, launchd, and Windows task definitions, and checks the laptop agent log for a keep-awake line. It hides `git_diff` and aliases `run_command` to `sh` in a catalog file, reads `fleet-relay audit list`, and checks that `run_command` and `write_file` were recorded, that the policy denial is in the log, and that the file body and the bearer token are not. It revokes the narrow token and drives `npx mcp-remote`.
 
 The Docker half publishes the relay on `127.0.0.1:8787` with `--public-url https://localhost:8443`. Caddy terminates TLS for that origin and for `https://chatgpt.example:8444`, which proxies to the fake connector's callback. `scripts/fake-web-client` is the hosted-client stand-in: Chrome submits the real approval form, then the official Go SDK and the MCP Inspector call the relay.

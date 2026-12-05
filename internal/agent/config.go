@@ -18,6 +18,17 @@ type Config struct {
 	Denylist               []string `json:"denylist,omitempty"`
 	RequireApproval        bool     `json:"require_approval"`
 	DisableDefaultDenylist bool     `json:"disable_default_denylist,omitempty"`
+	// KeepAwake nil means on. Set false to let the machine sleep during jobs.
+	KeepAwake *bool `json:"keep_awake,omitempty"`
+}
+
+// KeepAwakeEnabled reports whether jobs and commands should hold a sleep lock.
+// The default is on when the config omits the field.
+func (c Config) KeepAwakeEnabled() bool {
+	if c.KeepAwake == nil {
+		return true
+	}
+	return *c.KeepAwake
 }
 
 // DefaultConfigPath is $XDG config / Library / AppData plus mcp-fleet/agent.json.

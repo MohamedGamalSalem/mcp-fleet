@@ -60,6 +60,21 @@ func (s *Server) registerTools() {
 		"search_tools": func(name, desc string) {
 			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSearchTools)
 		},
+		"start_session": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolStartSession)
+		},
+		"session_write": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSessionWrite)
+		},
+		"session_read": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSessionRead)
+		},
+		"list_sessions": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolListSessions)
+		},
+		"kill_session": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolKillSession)
+		},
 	}
 	for _, tool := range s.tools.offered() {
 		reg, ok := regs[tool.Canonical]
@@ -394,6 +409,162 @@ func (s *Server) toolCancelJob(ctx context.Context, req *mcp.CallToolRequest, in
 	}
 	_ = s.Store.UpdateJob(job.ID, "cancelled", nil, "")
 	return textResult("cancelled " + job.ID)
+}
+
+type sessionStartIn struct {
+	Machine string            `json:"machine" jsonschema:"machine name"`
+	Command string            `json:"command" jsonschema:"shell command"`
+	Cwd     string            `json:"cwd,omitempty" jsonschema:"working directory inside an allowed root"`
+	Env     map[string]string `json:"env,omitempty" jsonschema:"environment variables merged over the agent environment"`
+	Cols    int               `json:"cols,omitempty" jsonschema:"terminal columns, default 80"`
+	Rows    int               `json:"rows,omitempty" jsonschema:"terminal rows, default 24"`
+}
+
+type sessionIDIn struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by start_session"`
+}
+
+type sessionWriteIn struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by start_session"`
+	Data      string `json:"data" jsonschema:"bytes to write to the terminal input"`
+}
+
+type sessionReadIn struct {
+	SessionID string `json:"session_id" jsonschema:"session id returned by start_session"`
+	Offset    int    `json:"offset,omitempty" jsonschema:"absolute byte offset, 0 reads from the start of the retained buffer"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"max bytes, default and max 65536"`
+}
+
+type sessionListIn struct {
+	Machine string `json:"machine,omitempty" jsonschema:"machine name; omit for every machine this token may use"`
+}
+
+func (s *Server) toolStartSession(ctx context.Context, req *mcp.CallToolRequest, in sessionStartIn) (*mcp.CallToolResult, any, error) {
+	if err := s.authorize(ctx, req, in.Machine, CapShell); err != nil {
+		return nil, nil, err
+	}
+	if err := s.ensureActive(in.Machine); err != nil {
+		return nil, nil, err
+	}
+	id := store.NewID("ses_")
+	if err := s.Store.CreateSession(id, in.Machine, in.Command); err != nil {
+		return nil, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	err := s.Hub.Call(ctx, in.Machine, protocol.TypeSessionStart, protocol.SessionStart{
+		ID: id, Command: in.Command, Cwd: in.Cwd, Env: in.Env, Cols: in.Cols, Rows: in.Rows,
+	}, nil)
+	if err != nil {
+		_ = s.Store.UpdateSession(id, "failed", nil, err.Error())
+		return nil, nil, err
+	}
+	body, _ := json.MarshalIndent(map[string]string{
+		"session_id": id,
+		"machine":    in.Machine,
+		"status":     "running",
+	}, "", "  ")
+	return textResult(string(body))
+}
+
+func (s *Server) toolSessionWrite(ctx context.Context, req *mcp.CallToolRequest, in sessionWriteIn) (*mcp.CallToolResult, any, error) {
+	sess, err := s.sessionFor(ctx, req, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !s.Hub.Online(sess.Machine) {
+		return nil, nil, fmt.Errorf("machine %q is offline", sess.Machine)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := s.Hub.Call(ctx, sess.Machine, protocol.TypeSessionWrite, protocol.SessionWrite{ID: sess.ID, Data: in.Data}, nil); err != nil {
+		return nil, nil, err
+	}
+	return textResult("wrote " + sess.ID)
+}
+
+func (s *Server) toolSessionRead(ctx context.Context, req *mcp.CallToolRequest, in sessionReadIn) (*mcp.CallToolResult, any, error) {
+	sess, err := s.sessionFor(ctx, req, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !s.Hub.Online(sess.Machine) {
+		return nil, nil, fmt.Errorf("machine %q is offline; terminal output is kept on the agent, not the relay", sess.Machine)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var out protocol.SessionOutput
+	if err := s.Hub.Call(ctx, sess.Machine, protocol.TypeSessionRead, protocol.SessionRead{
+		ID: sess.ID, Offset: in.Offset, Limit: in.Limit,
+	}, &out); err != nil {
+		return nil, nil, err
+	}
+	if out.Status != "" && out.Status != sess.Status {
+		_ = s.Store.UpdateSession(sess.ID, out.Status, nil, "")
+	}
+	body, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return textResult(string(body))
+}
+
+func (s *Server) toolListSessions(ctx context.Context, req *mcp.CallToolRequest, in sessionListIn) (*mcp.CallToolResult, any, error) {
+	if in.Machine != "" {
+		if err := s.authorize(ctx, req, in.Machine, CapShell); err != nil {
+			return nil, nil, err
+		}
+	}
+	rows, err := s.Store.ListSessions(in.Machine)
+	if err != nil {
+		return nil, nil, err
+	}
+	var visible []store.Session
+	for _, row := range rows {
+		if err := s.authorize(ctx, req, row.Machine, CapShell); err != nil {
+			continue
+		}
+		visible = append(visible, row)
+	}
+	if visible == nil {
+		visible = []store.Session{}
+	}
+	body, err := json.MarshalIndent(visible, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return textResult(string(body))
+}
+
+func (s *Server) toolKillSession(ctx context.Context, req *mcp.CallToolRequest, in sessionIDIn) (*mcp.CallToolResult, any, error) {
+	sess, err := s.sessionFor(ctx, req, in.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !s.Hub.Online(sess.Machine) {
+		return nil, nil, fmt.Errorf("machine %q is offline", sess.Machine)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := s.Hub.Call(ctx, sess.Machine, protocol.TypeSessionKill, protocol.JobRef{ID: sess.ID}, nil); err != nil {
+		return nil, nil, err
+	}
+	_ = s.Store.UpdateSession(sess.ID, "killed", nil, "")
+	return textResult("killed " + sess.ID)
+}
+
+func (s *Server) sessionFor(ctx context.Context, req *mcp.CallToolRequest, id string) (store.Session, error) {
+	if id == "" {
+		return store.Session{}, fmt.Errorf("session_id is required")
+	}
+	sess, err := s.Store.GetSession(id)
+	if err != nil {
+		return store.Session{}, err
+	}
+	if err := s.authorize(ctx, req, sess.Machine, CapShell); err != nil {
+		return store.Session{}, err
+	}
+	return sess, nil
 }
 
 func (s *Server) jobFor(ctx context.Context, req *mcp.CallToolRequest, id string) (store.Job, error) {

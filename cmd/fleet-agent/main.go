@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -36,6 +39,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "service":
+		if err := serviceCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-version":
 		fmt.Println(version.Version)
 	case "help", "-h", "--help":
@@ -51,14 +59,17 @@ func usage() {
 
 Usage:
   fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH]
-  fleet-agent run [--config PATH] [--approval]
-  fleet-agent print-service systemd|launchd [--config PATH]
+  fleet-agent run [--config PATH] [--approval] [--no-keep-awake]
+  fleet-agent service install|uninstall|status [--config PATH]
+  fleet-agent print-service systemd|launchd|task [--config PATH]
 
 --root is an allow-list. File tools and command working directories must stay
 inside one of those directories. run_command is still a shell running as the
 user who started the agent. See the README security section.
 
-Service install is not automatic. print-service writes a unit you can install.
+service install writes a user unit and loads it. It starts at login and
+restarts after a crash. print-service only writes the unit text.
+--no-keep-awake lets the machine sleep while a job or command runs.
 `, version.Version)
 }
 
@@ -87,6 +98,7 @@ func enroll(args []string) error {
 	var roots stringList
 	fs.Var(&roots, "root", "allowed root directory (repeatable)")
 	approval := fs.Bool("approval", false, "require approval for mutating tools and commands")
+	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -111,6 +123,10 @@ func enroll(args []string) error {
 		AllowedRoots:    []string(roots),
 		RequireApproval: *approval,
 	}
+	if *noKeep {
+		off := false
+		cfg.KeepAwake = &off
+	}
 	if err := agent.SaveConfig(path, cfg); err != nil {
 		return err
 	}
@@ -122,8 +138,9 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	config := fs.String("config", "", "config path")
 	approval := fs.Bool("approval", false, "require approval even if the config says otherwise")
+	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
 	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(flagsFirst(args)); err != nil {
 		return err
 	}
 	path, err := configPath(*config)
@@ -136,6 +153,10 @@ func run(args []string) error {
 	}
 	if *approval {
 		cfg.RequireApproval = true
+	}
+	if *noKeep {
+		off := false
+		cfg.KeepAwake = &off
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ag, err := agent.New(cfg, log)
@@ -152,15 +173,93 @@ func run(args []string) error {
 	return ag.Run(ctx)
 }
 
+func serviceCmd(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("service requires install, uninstall, or status")
+	}
+	action := args[0]
+	switch action {
+	case "install", "uninstall", "status":
+	default:
+		return fmt.Errorf("unknown service command %q", action)
+	}
+	fs := flag.NewFlagSet("service "+action, flag.ContinueOnError)
+	config := fs.String("config", "", "config path")
+	fs.SetOutput(os.Stderr)
+	if err := fs.Parse(flagsFirst(args[1:])); err != nil {
+		return err
+	}
+	kind, err := serviceKind()
+	if err != nil {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "install":
+		path, err := configPath(*config)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(path); err != nil {
+			return fmt.Errorf("config %s: %w", path, err)
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		installed, err := installService(kind, exe, path, home, os.Getenv("XDG_CONFIG_HOME"), os.Getuid(), runExternal)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("installed %s\n", installed)
+		return nil
+	case "uninstall":
+		if err := uninstallService(kind, home, os.Getenv("XDG_CONFIG_HOME"), os.Getuid(), runExternal); err != nil {
+			return err
+		}
+		fmt.Println("uninstalled")
+		return nil
+	default:
+		st, err := serviceStatus(kind, home, os.Getenv("XDG_CONFIG_HOME"), os.Getuid(), runExternal)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("installed: %s\nrunning: %s\nenabled: %s\n", yesNo(st.Installed), yesNo(st.Running), yesNo(st.Enabled))
+		if st.Detail != "" {
+			fmt.Println(st.Detail)
+		}
+		return nil
+	}
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "yes"
+	}
+	return "no"
+}
+
+func runExternal(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	var buf bytes.Buffer
+	cmd.Stdout = io.MultiWriter(os.Stdout, &buf)
+	cmd.Stderr = io.MultiWriter(os.Stderr, &buf)
+	err := cmd.Run()
+	return buf.String(), err
+}
+
 func printService(args []string) error {
 	fs := flag.NewFlagSet("print-service", flag.ContinueOnError)
 	config := fs.String("config", "", "config path")
 	fs.SetOutput(os.Stderr)
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(flagsFirst(args)); err != nil {
 		return err
 	}
 	if fs.NArg() != 1 {
-		return fmt.Errorf("usage: fleet-agent print-service systemd|launchd")
+		return fmt.Errorf("usage: fleet-agent print-service systemd|launchd|task")
 	}
 	path, err := configPath(*config)
 	if err != nil {
@@ -175,8 +274,42 @@ func printService(args []string) error {
 		fmt.Print(systemdUnit(exe, path))
 	case "launchd":
 		fmt.Print(launchdPlist(exe, path))
+	case "task":
+		fmt.Print(windowsTaskXML(exe, path))
 	default:
 		return fmt.Errorf("unknown service kind %q", fs.Arg(0))
 	}
 	return nil
+}
+
+// flagsFirst moves flags in front of positionals so --config may follow a kind.
+func flagsFirst(args []string) []string {
+	var flags, rest []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			rest = append(rest, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(a, "-") && len(a) > 1 {
+			flags = append(flags, a)
+			name := strings.TrimLeft(strings.SplitN(a, "=", 2)[0], "-")
+			if !strings.Contains(a, "=") && takesValue(name) && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+			continue
+		}
+		rest = append(rest, a)
+	}
+	return append(flags, rest...)
+}
+
+func takesValue(name string) bool {
+	switch name {
+	case "config", "relay", "code", "name", "root", "db", "listen", "ttl":
+		return true
+	default:
+		return false
+	}
 }

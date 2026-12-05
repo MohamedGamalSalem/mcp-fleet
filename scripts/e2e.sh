@@ -97,6 +97,20 @@ if [[ "$CFG_MODE" != "600" ]]; then
   exit 1
 fi
 
+echo "== service unit and keep-awake =="
+UNIT=$($AGENT print-service systemd --config "$RUN/cfg/laptop.json")
+printf '%s\n' "$UNIT" | grep -q 'Restart=on-failure' || { echo "systemd unit missing Restart=on-failure" >&2; printf '%s\n' "$UNIT" >&2; exit 1; }
+PLIST=$($AGENT print-service launchd --config "$RUN/cfg/laptop.json")
+printf '%s\n' "$PLIST" | grep -q 'SuccessfulExit' || { echo "launchd plist missing SuccessfulExit" >&2; printf '%s\n' "$PLIST" >&2; exit 1; }
+TASK=$($AGENT print-service task --config "$RUN/cfg/laptop.json")
+printf '%s\n' "$TASK" | grep -q 'LogonTrigger' || { echo "task xml missing LogonTrigger" >&2; exit 1; }
+printf '%s\n' "$TASK" | grep -q 'RestartOnFailure' || { echo "task xml missing RestartOnFailure" >&2; exit 1; }
+if ! grep -q 'keep-awake' "$LOG/laptop.log"; then
+  echo "agent log has no keep-awake line" >&2
+  cat "$LOG/laptop.log" >&2
+  exit 1
+fi
+
 echo "== tool catalog =="
 CAT=$RUN/catalog.json
 $RELAY catalog hide --name git_diff --file "$CAT" >/dev/null
