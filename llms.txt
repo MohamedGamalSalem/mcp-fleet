@@ -7,7 +7,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 ## Docs
 
 - [README](README.md): what it is, quickstart, connect any MCP client, configuration, security
-- [MCP tools](README.md#mcp-tools): generated table of tool names and arguments
+- [MCP tools](README.md#mcp-tools): generated table of tool names and arguments, including interactive `start_session` terminals
 - [OAuth](docs/oauth.md): one authorization server for every spec-compliant client
 - [Roadmap](ROADMAP.md): what is not in this tree
 - [AGENTS.md](AGENTS.md): repository layout, test commands, the end-to-end check, how to add a tool

@@ -79,11 +79,13 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 			Policy:          pol,
 			RequireApproval: cfg.RequireApproval,
 			Jobs:            jobs,
+			Sessions:        NewSessions(),
 			Awake:           jobs.awake,
 		},
 		ready: make(chan struct{}),
 	}
 	a.exec.OnJob = a.emitJob
+	a.exec.OnSession = a.emitSession
 	return a, nil
 }
 
@@ -157,6 +159,7 @@ func (a *Agent) session(ctx context.Context) error {
 	go func() {
 		select {
 		case <-ctx.Done():
+			a.exec.Sessions.Shutdown(5 * time.Second)
 			a.exec.Jobs.Shutdown(10 * time.Second)
 			sessCancel()
 		case <-sess.Done():
@@ -211,6 +214,18 @@ func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
 	}
 }
 
+func (a *Agent) emitSession(ev protocol.SessionEvent) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a.mu.Lock()
+	sess := a.sess
+	a.mu.Unlock()
+	if sess == nil {
+		return
+	}
+	_, _ = sess.Request(ctx, protocol.TypeSessionEvent, ev)
+}
+
 func (a *Agent) emitJob(ev protocol.JobEvent) {
 	// Background, not the caller's context: a SIGTERM has already cancelled
 	// that context, and this send is what records the final status.
@@ -244,6 +259,62 @@ func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Messa
 			return result(protocol.TypeToolResult, protocol.ToolResult{Error: err.Error()})
 		}
 		return result(protocol.TypeToolResult, protocol.ToolResult{OK: true, Content: content})
+	case protocol.TypeSessionStart:
+		var spec protocol.SessionStart
+		if err := protocol.Decode(msg.Payload, &spec); err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := CheckCommand(spec.Command); err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		cwd, err := a.exec.cwd(spec.Cwd)
+		if err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		env, err := mergeEnv(spec.Env)
+		if err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := a.exec.gate(ctx, "start_session", spec.Command); err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := a.exec.Sessions.Start(spec, cwd, env, a.exec.OnSession); err != nil {
+			return result(protocol.TypeSessionStartResult, protocol.Ack{Error: err.Error()})
+		}
+		return result(protocol.TypeSessionStartResult, protocol.Ack{OK: true})
+	case protocol.TypeSessionWrite:
+		var wr protocol.SessionWrite
+		if err := protocol.Decode(msg.Payload, &wr); err != nil {
+			return result(protocol.TypeSessionWriteResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := a.exec.gate(ctx, "session_write", wr.ID); err != nil {
+			return result(protocol.TypeSessionWriteResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := a.exec.Sessions.Write(wr.ID, wr.Data); err != nil {
+			return result(protocol.TypeSessionWriteResult, protocol.Ack{Error: err.Error()})
+		}
+		return result(protocol.TypeSessionWriteResult, protocol.Ack{OK: true})
+	case protocol.TypeSessionRead:
+		var q protocol.SessionRead
+		_ = protocol.Decode(msg.Payload, &q)
+		out, err := a.exec.Sessions.Read(q.ID, q.Offset, q.Limit)
+		if err != nil {
+			out.OK = false
+			out.Error = err.Error()
+		}
+		return result(protocol.TypeSessionReadResult, out)
+	case protocol.TypeSessionList:
+		return result(protocol.TypeSessionListResult, protocol.SessionList{OK: true, Sessions: a.exec.Sessions.List()})
+	case protocol.TypeSessionKill:
+		var ref protocol.JobRef
+		_ = protocol.Decode(msg.Payload, &ref)
+		if err := a.exec.gate(ctx, "kill_session", ref.ID); err != nil {
+			return result(protocol.TypeSessionKillResult, protocol.Ack{Error: err.Error()})
+		}
+		if err := a.exec.Sessions.Kill(ref.ID); err != nil {
+			return result(protocol.TypeSessionKillResult, protocol.Ack{Error: err.Error()})
+		}
+		return result(protocol.TypeSessionKillResult, protocol.Ack{OK: true})
 	case protocol.TypeJobStart:
 		var spec protocol.JobStart
 		if err := protocol.Decode(msg.Payload, &spec); err != nil {

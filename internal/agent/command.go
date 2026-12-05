@@ -15,7 +15,7 @@ import (
 
 func shellCommand(command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
-		return exec.Command("cmd", "/C", command)
+		return exec.Command("cmd", "/D", "/S", "/C", command)
 	}
 	return exec.Command("sh", "-c", command)
 }

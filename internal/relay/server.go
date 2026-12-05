@@ -245,6 +245,18 @@ func (s *Server) onAgentNote(name string, msg protocol.Message) {
 		}
 	case protocol.TypeJobEvent:
 		s.recordJobEvent(name, msg)
+	case protocol.TypeSessionEvent:
+		s.recordSessionEvent(msg)
+	}
+}
+
+func (s *Server) recordSessionEvent(msg protocol.Message) {
+	var ev protocol.SessionEvent
+	if err := protocol.Decode(msg.Payload, &ev); err != nil {
+		return
+	}
+	if err := s.Store.UpdateSession(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.Log.Warn("session event", "session", ev.ID, "error", err)
 	}
 }
 
