@@ -35,7 +35,7 @@ The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On th
 | --- | --- |
 | `read` | `read_file`, `list_dir`, `search_files` |
 | `write` | `write_file`, `edit_file` |
-| `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job` |
+| `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job`, `start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session` |
 | `git` | `git_status`, `git_diff` |
 | `transfer` | `transfer_file` on that machine |
 
@@ -57,7 +57,7 @@ Authorization, token, registration, and revocation are limited to 30 requests a 
 
 The commands are in the README section [Connect any MCP client](../README.md#connect-any-mcp-client). ChatGPT, Claude.ai, Claude Code, OpenCode, Pi, Gemini CLI, Codex, and Cursor use this flow. VS Code's documented OAuth object requires a pre-registered `oauth.clientId`, so that editor uses a static bearer token. A stdio-only client can use `mcp-remote` with the same bearer header.
 
-Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page.
+Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page, and on the operator account that can read the relay database. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls; see the README security section.
 
 ## Out of this cut
 

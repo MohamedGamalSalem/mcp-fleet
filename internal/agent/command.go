@@ -15,7 +15,7 @@ import (
 
 func shellCommand(command string) *exec.Cmd {
 	if runtime.GOOS == "windows" {
-		return exec.Command("cmd", "/C", command)
+		return exec.Command("cmd", "/D", "/S", "/C", command)
 	}
 	return exec.Command("sh", "-c", command)
 }
@@ -23,14 +23,16 @@ func shellCommand(command string) *exec.Cmd {
 // runShell executes command as a single shell string.
 // Non-command tools must not call this. The command string is one argument
 // to the shell, so the agent does not concatenate it into a larger shell line.
-func runShell(ctx context.Context, command, cwd string, env []string) (string, error) {
+// dock is nil for the host shell.
+func runShell(ctx context.Context, command, cwd string, env []string, dock *Docker) (string, error) {
 	if strings.TrimSpace(command) == "" {
 		return "", fmt.Errorf("command is empty")
 	}
-	cmd := shellCommand(command)
-	cmd.Dir = cwd
-	cmd.Env = env
-	setProcessGroup(cmd)
+	cmd, cleanup, err := startShell(command, cwd, env, dock)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &limitWriter{w: &stdout, n: limits.MaxToolOutput}
 	cmd.Stderr = &limitWriter{w: &stderr, n: limits.MaxToolOutput}
@@ -99,6 +101,30 @@ func mergeEnv(extra map[string]string) ([]string, error) {
 		}
 	}
 	return base, nil
+}
+
+// envList is the environment passed into a Docker sandbox. The host process
+// environment is not included.
+func envList(extra map[string]string) ([]string, error) {
+	out := make([]string, 0, len(extra))
+	for k, v := range extra {
+		if !envName.MatchString(k) || strings.ContainsRune(v, '\x00') || strings.ContainsRune(v, '\n') {
+			return nil, fmt.Errorf("invalid environment variable %q", k)
+		}
+		out = append(out, k+"="+v)
+	}
+	return out, nil
+}
+
+func startShell(command, cwd string, env []string, dock *Docker) (*exec.Cmd, func(), error) {
+	if dock != nil {
+		return dock.command(command, cwd, env)
+	}
+	cmd := shellCommand(command)
+	cmd.Dir = cwd
+	cmd.Env = env
+	setProcessGroup(cmd)
+	return cmd, func() {}, nil
 }
 
 type limitWriter struct {

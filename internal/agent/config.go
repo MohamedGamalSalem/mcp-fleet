@@ -18,6 +18,43 @@ type Config struct {
 	Denylist               []string `json:"denylist,omitempty"`
 	RequireApproval        bool     `json:"require_approval"`
 	DisableDefaultDenylist bool     `json:"disable_default_denylist,omitempty"`
+	TLSCert                string   `json:"tls_cert,omitempty"`
+	TLSKey                 string   `json:"tls_key,omitempty"`
+	TLSCA                  string   `json:"tls_ca,omitempty"`
+	// DockerSandbox runs run_command and start_job in a container.
+	DockerSandbox bool   `json:"docker_sandbox,omitempty"`
+	DockerImage   string `json:"docker_image,omitempty"`
+	DockerNetwork string `json:"docker_network,omitempty"`
+	// KeepAwake nil means on. Set false to let the machine sleep during jobs.
+	KeepAwake *bool `json:"keep_awake,omitempty"`
+}
+
+func (c Config) docker(roots []string) (*Docker, error) {
+	if !c.DockerSandbox {
+		return nil, nil
+	}
+	image := c.DockerImage
+	if image == "" {
+		image = defaultDockerImage
+	}
+	network := c.DockerNetwork
+	if network == "" {
+		network = "none"
+	}
+	d := &Docker{Image: image, Network: network, Roots: roots}
+	if err := d.validate(); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// KeepAwakeEnabled reports whether jobs and commands should hold a sleep lock.
+// The default is on when the config omits the field.
+func (c Config) KeepAwakeEnabled() bool {
+	if c.KeepAwake == nil {
+		return true
+	}
+	return *c.KeepAwake
 }
 
 // DefaultConfigPath is $XDG config / Library / AppData plus mcp-fleet/agent.json.

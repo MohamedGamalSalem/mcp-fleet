@@ -29,7 +29,12 @@ type Executor struct {
 	RequireApproval bool
 	Approver        Approver
 	Jobs            *Jobs
+	Sessions        *Sessions
 	OnJob           func(protocol.JobEvent)
+	OnSession       func(protocol.SessionEvent)
+	Awake           *awake
+	// Docker is nil unless the operator turned the sandbox on.
+	Docker *Docker
 
 	mu        sync.Mutex
 	transfers map[string]*transferFile
@@ -167,7 +172,7 @@ func (e *Executor) runCommand(ctx context.Context, command, cwd string, timeoutS
 	if err != nil {
 		return "", err
 	}
-	merged, err := mergeEnv(env)
+	merged, err := e.commandEnv(env)
 	if err != nil {
 		return "", err
 	}
@@ -180,7 +185,18 @@ func (e *Executor) runCommand(ctx context.Context, command, cwd string, timeoutS
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
-	return runShell(ctx, command, dir, merged)
+	if e.Awake != nil {
+		e.Awake.enter()
+		defer e.Awake.leave()
+	}
+	return runShell(ctx, command, dir, merged, e.Docker)
+}
+
+func (e *Executor) commandEnv(extra map[string]string) ([]string, error) {
+	if e != nil && e.Docker != nil {
+		return envList(extra)
+	}
+	return mergeEnv(extra)
 }
 
 func (e *Executor) readFile(path string, offset, limit int) (string, error) {

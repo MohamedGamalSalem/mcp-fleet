@@ -141,19 +141,27 @@ func (s *Store) migrate() error {
 	}
 	switch v {
 	case 0:
-		if _, err := s.db.Exec(schemaV2 + auditTables); err != nil {
+		if _, err := s.db.Exec(schemaV2 + auditTables + sessionTables); err != nil {
 			return err
 		}
-		_, err := s.db.Exec(`PRAGMA user_version = 3`)
+		_, err := s.db.Exec(`PRAGMA user_version = 4`)
 		return err
 	case 1:
 		if err := s.migrateV1ToV2(); err != nil {
 			return err
 		}
-		return s.migrateV2ToV3()
+		if err := s.migrateV2ToV3(); err != nil {
+			return err
+		}
+		return s.migrateV3ToV4()
 	case 2:
-		return s.migrateV2ToV3()
+		if err := s.migrateV2ToV3(); err != nil {
+			return err
+		}
+		return s.migrateV3ToV4()
 	case 3:
+		return s.migrateV3ToV4()
+	case 4:
 		return nil
 	default:
 		return fmt.Errorf("unsupported database version %d", v)
@@ -182,6 +190,14 @@ func (s *Store) migrateV2ToV3() error {
 		return err
 	}
 	_, err := s.db.Exec(`PRAGMA user_version = 3`)
+	return err
+}
+
+func (s *Store) migrateV3ToV4() error {
+	if _, err := s.db.Exec(sessionTables); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`PRAGMA user_version = 4`)
 	return err
 }
 

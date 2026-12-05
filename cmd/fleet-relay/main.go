@@ -55,6 +55,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "catalog":
+		if err := catalogCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-version":
 		fmt.Println(version.Version)
 	case "help", "-h", "--help":
@@ -69,7 +74,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
-  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--public-url https://host] [--tls-cert file] [--tls-key file]
+  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--catalog data/catalog.json] [--public-url https://host] [--tls-cert file] [--tls-key file] [--client-ca file] [--allow CIDR]
   fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]
   fleet-relay token list
   fleet-relay token revoke --name NAME
@@ -82,6 +87,12 @@ Usage:
   fleet-relay oauth grant list
   fleet-relay oauth grant revoke --id TOKEN_ID
   fleet-relay audit list [--limit 50] [--tool NAME] [--machine NAME]
+  fleet-relay catalog list [--file data/catalog.json]
+  fleet-relay catalog search --query TEXT [--file data/catalog.json]
+  fleet-relay catalog hide --name TOOL [--file data/catalog.json]
+  fleet-relay catalog show --name TOOL [--file data/catalog.json]
+  fleet-relay catalog alias --name TOOL --as ALIAS [--file data/catalog.json]
+  fleet-relay catalog unalias --as ALIAS [--file data/catalog.json]
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)
@@ -89,6 +100,10 @@ Environment:
 The relay stores token hashes, machine credentials hashes, job metadata, and a
 redacted audit log of tool calls. It does not store file contents, command
 output, or raw tokens.
+
+catalog.json next to the database hides tools and adds aliases. Restart serve
+after changing it. search_tools is what a client calls. catalog search also
+lists hidden tools. An alias is audited under the catalog tool it calls.
 `, version.Version)
 }
 
@@ -112,7 +127,14 @@ func serve(args []string) error {
 	dbPath := fs.String("db", defaultDB(), "sqlite database path")
 	cert := fs.String("tls-cert", "", "TLS certificate file")
 	key := fs.String("tls-key", "", "TLS private key file")
+	clientCA := fs.String("client-ca", "", "PEM CA that must sign the client certificate")
 	publicURL := fs.String("public-url", "", "origin clients use, such as https://fleet.example.com")
+	var allow []string
+	fs.Func("allow", "source IP or CIDR that may connect (repeatable; omit to allow every source)", func(v string) error {
+		allow = append(allow, v)
+		return nil
+	})
+	catalogPath := fs.String("catalog", "", "tool catalog file; default is catalog.json next to the database")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -120,18 +142,45 @@ func serve(args []string) error {
 	if (*cert == "") != (*key == "") {
 		return fmt.Errorf("tls-cert and tls-key must be set together")
 	}
+	if *clientCA != "" && *cert == "" {
+		return fmt.Errorf("client-ca requires tls-cert and tls-key")
+	}
 	st, err := openDB(*dbPath)
 	if err != nil {
 		return err
 	}
 	defer st.Close()
+	catPath := *catalogPath
+	if catPath == "" {
+		catPath = relay.DefaultCatalogPath(*dbPath)
+	}
+	catalogFile, err := relay.LoadCatalogFile(catPath)
+	if err != nil {
+		return err
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	srv := relay.New(st, log)
+	srv, err := relay.NewWithCatalog(st, log, catalogFile)
+	if err != nil {
+		return err
+	}
+	if catalogFile.Active() {
+		log.Info("tool catalog", "path", catPath, "hidden", len(catalogFile.Hide), "aliases", len(catalogFile.Alias))
+	}
 	srv.PublicURL = strings.TrimRight(*publicURL, "/")
+	allowed, err := relay.ParseAllowList(allow)
+	if err != nil {
+		return err
+	}
+	srv.Allow = allowed
+	tlsCfg, err := relay.ServerTLS(*cert, *key, *clientCA)
+	if err != nil {
+		return err
+	}
 	httpSrv := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         tlsCfg,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -143,6 +192,12 @@ func serve(args []string) error {
 	}()
 	if *cert == "" && relay.InsecureListen(*listen) {
 		log.Error("TLS is off and the listen address is not loopback. Bearer tokens and enrollment codes will travel in cleartext. Bind to 127.0.0.1 or set --tls-cert and --tls-key. Put a reverse proxy such as Caddy in front before exposing this port.")
+	}
+	if len(allow) > 0 {
+		log.Info("source allow list", "entries", strings.Join(allow, ","))
+	}
+	if *clientCA != "" {
+		log.Info("client certificates required", "ca", *clientCA)
 	}
 	log.Info("relay listening", "addr", *listen, "mcp", "/mcp", "db", *dbPath)
 	if *cert != "" {

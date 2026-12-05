@@ -32,6 +32,7 @@ var sensitiveKey = map[string]bool{
 	"access_token":  true,
 	"code":          true,
 	"approval":      true,
+	"data":          true,
 }
 
 var secretRE = regexp.MustCompile(`(?i)(?:bearer\s+\S+|flt_[A-Za-z0-9_-]{8,}|fmc_[A-Za-z0-9_-]{8,}|frt_[A-Za-z0-9_-]{8,}|fcs_[A-Za-z0-9_-]{8,}|(?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*\S+|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)`)
