@@ -88,8 +88,10 @@ func (s *Server) registerTools() {
 type listOut struct {
 	Name     string     `json:"name"`
 	Online   bool       `json:"online"`
+	Paused   bool       `json:"paused"`
 	OS       string     `json:"os,omitempty"`
 	Arch     string     `json:"arch,omitempty"`
+	Version  string     `json:"version,omitempty"`
 	Hostname string     `json:"hostname,omitempty"`
 	LastSeen *time.Time `json:"last_seen,omitempty"`
 }
@@ -146,8 +148,10 @@ func machineRow(s *Server, m store.Machine) listOut {
 	return listOut{
 		Name:     m.Name,
 		Online:   s.Hub.Online(m.Name),
+		Paused:   m.PausedAt != nil,
 		OS:       m.OS,
 		Arch:     m.Arch,
+		Version:  m.AgentVersion,
 		Hostname: m.Hostname,
 		LastSeen: m.LastSeen,
 	}
@@ -514,6 +518,9 @@ func (s *Server) toolListSessions(ctx context.Context, req *mcp.CallToolRequest,
 		if err := s.authorize(ctx, req, in.Machine, CapShell); err != nil {
 			return nil, nil, err
 		}
+		if err := s.ensureActive(in.Machine); err != nil {
+			return nil, nil, err
+		}
 	}
 	rows, err := s.Store.ListSessions(in.Machine)
 	if err != nil {
@@ -564,6 +571,9 @@ func (s *Server) sessionFor(ctx context.Context, req *mcp.CallToolRequest, id st
 	if err := s.authorize(ctx, req, sess.Machine, CapShell); err != nil {
 		return store.Session{}, err
 	}
+	if err := s.ensureActive(sess.Machine); err != nil {
+		return store.Session{}, err
+	}
 	return sess, nil
 }
 
@@ -576,6 +586,9 @@ func (s *Server) jobFor(ctx context.Context, req *mcp.CallToolRequest, id string
 		return store.Job{}, err
 	}
 	if err := s.authorize(ctx, req, job.Machine, CapShell); err != nil {
+		return store.Job{}, err
+	}
+	if err := s.ensureActive(job.Machine); err != nil {
 		return store.Job{}, err
 	}
 	return job, nil

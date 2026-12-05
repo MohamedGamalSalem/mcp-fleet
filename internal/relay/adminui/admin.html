@@ -1,0 +1,199 @@
+{{define "layout"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{{.Title}} · mcp-fleet</title>
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body>
+<header>
+  <h1>mcp-fleet</h1>
+  {{if .LoggedIn}}
+  <nav>
+    <a href="/admin">Devices</a>
+    <a href="/admin/clients">Clients</a>
+    <a href="/admin/audit">Audit</a>
+    <form class="inline" method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Log out</button>
+    </form>
+  </nav>
+  {{end}}
+</header>
+<main>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{template "body" .}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "login"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Sign in · mcp-fleet</title>
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body>
+<main>
+  <h1>Sign in</h1>
+  <p class="muted">Run <code>fleet-relay oauth code</code> and type that one-time code. It is the same owner code as the MCP approval page.</p>
+  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  <form class="card" method="post" action="/admin/login" autocomplete="off">
+    <label>Approval code<br><input type="password" name="code" required autofocus></label>
+    <p><button type="submit">Sign in</button></p>
+  </form>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "devices"}}
+{{template "layout" .}}
+{{end}}
+
+{{define "body"}}
+{{if eq .Kind "devices"}}
+<h2>Devices</h2>
+<div class="card">
+<table>
+  <thead>
+    <tr><th>Name</th><th>Status</th><th>Last seen</th><th>OS</th><th>Arch</th><th>Version</th><th></th></tr>
+  </thead>
+  <tbody>
+  {{range .Machines}}
+    <tr>
+      <td>{{.Name}}{{if .Hostname}}<div class="muted">{{.Hostname}}</div>{{end}}</td>
+      <td>
+        {{if .Revoked}}<span class="bad">revoked</span>
+        {{else if .Online}}<span class="ok">online</span>{{else}}<span class="muted">offline</span>{{end}}
+        {{if .Paused}}<div>paused</div>{{end}}
+      </td>
+      <td>{{.LastSeen}}</td>
+      <td>{{.OS}}</td>
+      <td>{{.Arch}}</td>
+      <td>{{.Version}}</td>
+      <td>
+        {{if not .Revoked}}
+        <form class="inline" method="post" action="/admin/devices/rename">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <input type="text" name="new_name" value="{{.Name}}" size="12" aria-label="New name for {{.Name}}">
+          <button type="submit">Rename</button>
+        </form>
+        {{if .Paused}}
+        <form class="inline" method="post" action="/admin/devices/resume">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <button type="submit">Resume</button>
+        </form>
+        {{else}}
+        <form class="inline" method="post" action="/admin/devices/pause">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <button type="submit">Pause</button>
+        </form>
+        {{end}}
+        <form class="inline" method="post" action="/admin/devices/revoke">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="name" value="{{.Name}}">
+          <button class="danger" type="submit">Revoke</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="7" class="muted">No devices yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else if eq .Kind "clients"}}
+<h2>OAuth clients</h2>
+<div class="card">
+<table>
+  <thead><tr><th>ID</th><th>Name</th><th>Redirects</th><th></th></tr></thead>
+  <tbody>
+  {{range .Clients}}
+    <tr>
+      <td><code>{{.ID}}</code></td>
+      <td>{{.Name}}{{if .Revoked}} <span class="bad">revoked</span>{{end}}</td>
+      <td>{{.Redirects}}</td>
+      <td>
+        {{if not .Revoked}}
+        <form method="post" action="/admin/clients/revoke">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="danger" type="submit">Revoke</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="4" class="muted">No clients yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+<h2>Grants</h2>
+<div class="card">
+<table>
+  <thead><tr><th>ID</th><th>Client</th><th>Machines</th><th>Expires</th><th></th></tr></thead>
+  <tbody>
+  {{range .Grants}}
+    <tr>
+      <td><code>{{.ID}}</code></td>
+      <td>{{.ClientID}}{{if .Revoked}} <span class="bad">revoked</span>{{end}}</td>
+      <td>{{.Machines}}</td>
+      <td>{{.Expires}}</td>
+      <td>
+        {{if not .Revoked}}
+        <form method="post" action="/admin/grants/revoke">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="danger" type="submit">Revoke</button>
+        </form>
+        {{end}}
+      </td>
+    </tr>
+  {{else}}
+    <tr><td colspan="5" class="muted">No grants yet.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{else if eq .Kind "audit"}}
+<h2>Audit log</h2>
+<form class="filters" method="get" action="/admin/audit">
+  <input type="text" name="tool" value="{{.FilterTool}}" placeholder="tool" aria-label="Tool">
+  <input type="text" name="machine" value="{{.FilterMachine}}" placeholder="machine" aria-label="Machine">
+  <button type="submit">Filter</button>
+</form>
+<div class="card">
+<table>
+  <thead><tr><th>When</th><th>Tool</th><th>Machine</th><th>Token</th><th>Result</th><th>Arguments</th></tr></thead>
+  <tbody>
+  {{range .Events}}
+    <tr>
+      <td>{{.When}}</td>
+      <td>{{.Tool}}</td>
+      <td>{{.Machine}}</td>
+      <td>{{.Token}}</td>
+      <td>{{if .OK}}<span class="ok">ok</span>{{else}}<span class="bad">{{.Error}}</span>{{end}}</td>
+      <td><code>{{.Args}}</code></td>
+    </tr>
+  {{else}}
+    <tr><td colspan="6" class="muted">No events.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}

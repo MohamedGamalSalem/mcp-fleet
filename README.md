@@ -213,7 +213,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
 | `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`; unalias takes `--as`; both take `--file` and `--db` |
 
-HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
+HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /admin` (operator dashboard; sign in with `fleet-relay oauth code`), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
 A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every current and future machine. A revoked token name can be created again.
 
@@ -282,7 +282,8 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
 - A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
 - On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
-- Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call.
+- Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call. Revoking it from `/admin` closes the live socket immediately. A paused machine stays connected and rejects tool calls until it is resumed.
+- `/admin` is the operator dashboard: devices (online, last seen, OS, arch, version, rename, pause, revoke), OAuth clients and grants, and the audit log. Sign in with `fleet-relay oauth code`. The session cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` on an `https` origin. Posts require the page's CSRF token. Styles and pages are embedded in the relay binary. `/admin` uses the same `--allow` list and client-certificate requirement as the other routes.
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
@@ -293,7 +294,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a web dashboard, and the items queued after OAuth.
+[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a tray app, and the items queued after OAuth.
 
 ## Contributing
 
