@@ -21,6 +21,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 - `fleet-relay audit list --db ./data/fleet.db` (redacted tool-call log)
 - `fleet-relay enroll create --name MACHINE`
 - `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR`
+- `curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh` (checks `checksums.txt` before install)
 - `fleet-agent run`
 - `go test ./...`
 - `go run ./tools/gendocs`
