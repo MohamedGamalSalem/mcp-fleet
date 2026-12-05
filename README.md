@@ -1,7 +1,5 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo.svg" alt="mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server" width="520">
-</picture>
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo.png#gh-light-mode-only)
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo-dark.png#gh-dark-mode-only)
 
 One MCP URL for every computer you own. The relay stays up; each machine dials out.
 
@@ -166,9 +164,24 @@ Arguments come from the tool input structs. Regenerate this table with `go run .
 | `job_status` | `job_id` (string, required) job id returned by start_job | Read status metadata for a job. The relay does not keep the job's output. |
 | `job_logs` | `job_id` (string, required) job id returned by start_job<br>`offset` (integer, optional) first log sequence to return<br>`limit` (integer, optional) max lines, default 200 | Read a page of a job's output from the machine. offset is a log sequence number; pass next_seq back to read the following page. |
 | `cancel_job` | `job_id` (string, required) job id returned by start_job | Stop a running job on the machine that owns it. |
+| `start_session` | `machine` (string, required) machine name<br>`command` (string, required) shell command<br>`cwd` (string, optional) working directory inside an allowed root<br>`env` (object, optional) environment variables merged over the agent environment<br>`cols` (integer, optional) terminal columns, default 80<br>`rows` (integer, optional) terminal rows, default 24 | Start an interactive terminal on a machine. The process keeps running after this chat disconnects. Output stays on the machine; use session_read to read it and session_write to send input. |
+| `session_write` | `session_id` (string, required) session id returned by start_session<br>`data` (string, required) bytes to write to the terminal input | Send input to an interactive terminal. data is written to the process as-is. |
+| `session_read` | `session_id` (string, required) session id returned by start_session<br>`offset` (integer, optional) absolute byte offset, 0 reads from the start of the retained buffer<br>`limit` (integer, optional) max bytes, default and max 65536 | Read terminal output from an absolute byte offset. Pass next_offset back to read what followed. |
+| `list_sessions` | `machine` (string, optional) machine name; omit for every machine this token may use | List interactive terminals on a machine. Omit machine to list every terminal this token may see. |
+| `kill_session` | `session_id` (string, required) session id returned by start_session | Stop an interactive terminal. |
+| `search_tools` | `query` (string, optional) case-insensitive text matched against the tool name and description; empty lists every visible tool | Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls. |
 <!-- END GENERATED TOOLS -->
 
 Paths and command working directories must resolve inside an allowed root. `run_command` and `start_job` still run a shell (`sh -c`, or `cmd /C` on Windows) as the agent user.
+
+`search_tools` lists the tools this client can call. `query` matches the name and the description. A missing `catalog.json` shows every tool under its catalog name. `fleet-relay catalog hide --name git_diff` removes that name from the list, and `fleet-relay catalog alias --name run_command --as sh` adds `sh` as another name for the same handler. Restart `fleet-relay serve` after editing the file. `catalog search` includes hidden tools; `search_tools` does not. An alias is stored in the audit log under the catalog tool it calls.
+
+```json
+{
+  "hide": ["git_diff"],
+  "alias": {"sh": "run_command"}
+}
+```
 
 ## Configuration
 
@@ -176,7 +189,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 
 | Command | Flags |
 | --- | --- |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR; omit to allow every source) |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR; omit to allow every source) |
 | `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer` (repeatable; omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
 | `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
@@ -187,6 +200,10 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
 | `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
+| `catalog list` | `--file` (default `catalog.json` next to `--db`) |
+| `catalog search` | `--query`, `--file`, `--db` |
+| `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
+| `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`; unalias takes `--as`; both take `--file` and `--db` |
 
 HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
@@ -196,9 +213,12 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
-| `run` | `--config`, `--approval` |
-| `print-service` | `systemd` or `launchd`, optional `--config` |
+| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
+| `run` | `--config`, `--approval`, `--no-keep-awake` |
+| `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
+| `service uninstall` | Removes that unit or task. |
+| `service status` | Prints `installed`, `running`, and `enabled`. |
+| `print-service` | `systemd`, `launchd`, or `task`, optional `--config`. Prints the unit and does not install it. |
 
 Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`. One process reads one file. A second agent on the same account needs its own `--config`; `enroll` without `--config` overwrites this file.
 
@@ -211,15 +231,20 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
   "allowed_roots": ["/home/me/src"],
   "denylist": ["*.keystore"],
   "require_approval": false,
-  "disable_default_denylist": false
+  "disable_default_denylist": false,
+  "keep_awake": true
 }
 ```
 
 `denylist` entries are extra `filepath.Match` patterns on each path component. The default denylist is always applied unless `disable_default_denylist` is true: `.ssh`, `.gnupg`, `.aws`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`.
 
+`docker_sandbox` runs `run_command` and `start_job` in a container instead of as a host shell. File tools stay on the host. The default image is `alpine:3.22` and the default network is `none`. The image must provide `sh`. The container mounts only the allowed roots, drops capabilities, uses a read-only root filesystem, and does not receive the agent process environment. Set `docker_network` to `bridge` when a command needs the network. This is supported on Linux and macOS, and the user who starts the agent must be able to run `docker`.
+
 With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, and the write side of `transfer_file` wait for a line `approve <id>` or `deny <id>` on stdin. Read-only tools are not gated. No approver means the action is denied.
 
-`print-service` writes a unit to stdout. It does not install it. Examples: [deploy/fleet-agent.service](deploy/fleet-agent.service), [deploy/com.mcp-fleet.agent.plist](deploy/com.mcp-fleet.agent.plist). There is no Windows service installer.
+`keep_awake` defaults to on when the field is omitted. `false`, or `fleet-agent run --no-keep-awake`, lets the machine sleep. While a `run_command` or `start_job` is in progress the agent holds one sleep lock for the whole set: `systemd-inhibit` on Linux, `caffeinate` (an IOPMAssertion) on macOS, and `SetThreadExecutionState` on Windows. The lock drops when the last one finishes. A missing tool is logged as `keep-awake unavailable` and the command still runs.
+
+`fleet-agent service install` writes a per-user unit and loads it. On Linux that is `~/.config/systemd/user/mcp-fleet-agent.service` via `systemctl --user enable --now`. It starts at login. A machine that boots without a login also needs `loginctl enable-linger $USER`. On macOS it is `~/Library/LaunchAgents/com.mcp-fleet.agent.plist`, loaded with `launchctl bootstrap`, which starts at login. On Windows it is a scheduled task named `mcp-fleet-agent` that runs at logon and restarts after a failure. The agent is not a Windows service program, so Task Scheduler is the login-start mechanism. All three restart after a crash and stay down after a clean exit. `service uninstall` removes the unit. `service status` prints whether it is installed, running, and enabled. `print-service` only prints the text. Examples: [deploy/fleet-agent.service](deploy/fleet-agent.service), [deploy/com.mcp-fleet.agent.plist](deploy/com.mcp-fleet.agent.plist).
 
 ### Limits
 
@@ -253,9 +278,9 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
-- `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts.
+- `run_command`, `start_job`, and `start_session` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. A session is a terminal: output stays on the agent, and `session_read` pages it by byte offset. Windows sessions use a ConPTY. Unix sessions use a kernel pty. With `docker_sandbox`, `run_command` and `start_job` run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.
 - Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
-- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name.
+- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name. A call made through an alias is recorded under the catalog tool name.
 - A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.
 
 ## Roadmap

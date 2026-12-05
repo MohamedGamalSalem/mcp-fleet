@@ -4,8 +4,11 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# Replace the paths. `fleet-agent print-service systemd` prints a copy with
-# this machine's executable and config filled in.
+# Replace the paths, or run `fleet-agent service install`.
+# `fleet-agent print-service systemd` prints a copy with this machine's
+# executable and config filled in. Restart=on-failure covers a crash.
+# WantedBy=default.target starts the agent at login. A headless boot also
+# needs `loginctl enable-linger`.
 ExecStart=/usr/local/bin/fleet-agent run --config /home/USER/.config/mcp-fleet/agent.json
 Restart=on-failure
 RestartSec=3

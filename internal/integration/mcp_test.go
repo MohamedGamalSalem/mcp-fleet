@@ -229,6 +229,33 @@ func TestRelayAndAgentThroughMCP(t *testing.T) {
 		}
 	})
 
+	t.Run("session", func(t *testing.T) {
+		command := "cat"
+		if runtime.GOOS == "windows" {
+			command = "echo fleet-pty-session"
+		}
+		started := callOK(t, session, "start_session", map[string]any{
+			"machine": "box",
+			"command": command,
+			"cwd":     boxRoot,
+		})
+		id := sessionID(t, started)
+		listed := callOK(t, session, "list_sessions", map[string]any{"machine": "box"})
+		if !strings.Contains(listed, id) {
+			t.Fatalf("list %s", listed)
+		}
+		if runtime.GOOS == "windows" {
+			waitSession(t, session, id, "fleet-pty-session")
+			return
+		}
+		callOK(t, session, "session_write", map[string]any{"session_id": id, "data": "fleet-pty\n"})
+		waitSession(t, session, id, "fleet-pty")
+		killed := callOK(t, session, "kill_session", map[string]any{"session_id": id})
+		if !strings.Contains(killed, id) {
+			t.Fatalf("kill %s", killed)
+		}
+	})
+
 	t.Run("scope", func(t *testing.T) {
 		narrow := connectMCP(t, httpSrv.URL, limited)
 		defer narrow.Close()
@@ -258,6 +285,13 @@ func TestRelayAndAgentThroughMCP(t *testing.T) {
 			"cwd":     boxRoot,
 		}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
 			t.Fatalf("start_job sudo: %v", err)
+		}
+		if _, err := callErr(t, session, "start_session", map[string]any{
+			"machine": "box",
+			"command": "sudo -n true",
+			"cwd":     boxRoot,
+		}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+			t.Fatalf("start_session sudo: %v", err)
 		}
 		out := callOK(t, session, "run_command", map[string]any{
 			"machine": "box",
@@ -411,4 +445,33 @@ func jobID(t *testing.T, body string) string {
 		t.Fatalf("bad job id in %s", body)
 	}
 	return rest[:j]
+}
+
+func sessionID(t *testing.T, body string) string {
+	t.Helper()
+	const key = `"session_id": "`
+	i := strings.Index(body, key)
+	if i < 0 {
+		t.Fatalf("no session id in %s", body)
+	}
+	rest := body[i+len(key):]
+	j := strings.Index(rest, `"`)
+	if j < 0 {
+		t.Fatalf("bad session id in %s", body)
+	}
+	return rest[:j]
+}
+
+func waitSession(t *testing.T, session *mcp.ClientSession, id, needle string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	var last string
+	for time.Now().Before(deadline) {
+		last = callOK(t, session, "session_read", map[string]any{"session_id": id})
+		if strings.Contains(last, needle) {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("session output %s", last)
 }

@@ -32,9 +32,10 @@ func (s *Server) recordAudit(ctx context.Context, req mcp.Request, result mcp.Re
 		return
 	}
 	tokenName := tokenNameOf(ctx, req)
+	toolName := s.tools.canonical(params.Name)
 	machine := machineFromArgs(params.Arguments)
 	if machine == "" {
-		machine = s.machineForJob(params.Name, params.Arguments)
+		machine = s.machineForJob(toolName, params.Arguments)
 	}
 	okCall := callErr == nil
 	errText := ""
@@ -51,13 +52,13 @@ func (s *Server) recordAudit(ctx context.Context, req mcp.Request, result mcp.Re
 		CreatedAt: time.Now().UTC(),
 		TokenName: tokenName,
 		Machine:   machine,
-		Tool:      params.Name,
+		Tool:      toolName,
 		Args:      redact.Args(params.Arguments),
 		OK:        okCall,
 		Error:     clipErr(redact.Text(errText)),
 	}
 	if err := s.Store.AddAudit(ev); err != nil {
-		s.Log.Error("audit write failed", "tool", params.Name, "err", err.Error())
+		s.Log.Error("audit write failed", "tool", toolName, "err", err.Error())
 	}
 }
 
@@ -99,20 +100,32 @@ func machineFromArgs(raw json.RawMessage) string {
 func (s *Server) machineForJob(tool string, raw json.RawMessage) string {
 	switch tool {
 	case "job_status", "job_logs", "cancel_job":
+		var m struct {
+			ID string `json:"job_id"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+			return ""
+		}
+		job, err := s.Store.GetJob(m.ID)
+		if err != nil {
+			return ""
+		}
+		return job.Machine
+	case "session_write", "session_read", "kill_session":
+		var m struct {
+			ID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
+			return ""
+		}
+		sess, err := s.Store.GetSession(m.ID)
+		if err != nil {
+			return ""
+		}
+		return sess.Machine
 	default:
 		return ""
 	}
-	var m struct {
-		ID string `json:"job_id"`
-	}
-	if err := json.Unmarshal(raw, &m); err != nil || m.ID == "" {
-		return ""
-	}
-	job, err := s.Store.GetJob(m.ID)
-	if err != nil {
-		return ""
-	}
-	return job.Machine
 }
 
 func firstText(res *mcp.CallToolResult) string {

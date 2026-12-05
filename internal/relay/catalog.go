@@ -31,6 +31,12 @@ func Catalog() []ToolDoc {
 		{Name: "job_status", Description: "Read status metadata for a job. The relay does not keep the job's output.", Input: reflect.TypeOf(jobIDIn{})},
 		{Name: "job_logs", Description: "Read a page of a job's output from the machine. offset is a log sequence number; pass next_seq back to read the following page.", Input: reflect.TypeOf(jobLogsIn{})},
 		{Name: "cancel_job", Description: "Stop a running job on the machine that owns it.", Input: reflect.TypeOf(jobIDIn{})},
+		{Name: "start_session", Description: "Start an interactive terminal on a machine. The process keeps running after this chat disconnects. Output stays on the machine; use session_read to read it and session_write to send input.", Input: reflect.TypeOf(sessionStartIn{})},
+		{Name: "session_write", Description: "Send input to an interactive terminal. data is written to the process as-is.", Input: reflect.TypeOf(sessionWriteIn{})},
+		{Name: "session_read", Description: "Read terminal output from an absolute byte offset. Pass next_offset back to read what followed.", Input: reflect.TypeOf(sessionReadIn{})},
+		{Name: "list_sessions", Description: "List interactive terminals on a machine. Omit machine to list every terminal this token may see.", Input: reflect.TypeOf(sessionListIn{})},
+		{Name: "kill_session", Description: "Stop an interactive terminal.", Input: reflect.TypeOf(sessionIDIn{})},
+		{Name: "search_tools", Description: "Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls.", Input: reflect.TypeOf(searchToolsIn{})},
 	}
 }
 
