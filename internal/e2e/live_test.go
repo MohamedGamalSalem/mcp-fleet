@@ -36,6 +36,10 @@ func TestLiveToolsAndOAuth(t *testing.T) {
 	s := connect(t, ctx, base, both)
 	defer s.Close()
 
+	found := call(t, ctx, s, "search_tools", map[string]any{"query": "git diff"})
+	if !strings.Contains(found, `"name": "git_diff"`) || strings.Contains(found, `"name": "run_command"`) {
+		t.Fatalf("search_tools %s", found)
+	}
 	text := call(t, ctx, s, "list_machines", map[string]any{})
 	if !strings.Contains(text, "laptop") || !strings.Contains(text, "workstation") || !strings.Contains(text, `"online": true`) {
 		t.Fatalf("list_machines %s", text)

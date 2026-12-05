@@ -1,6 +1,6 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`) and the default block on `sudo` and shutdown commands. The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, and the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`). The items below are not.
 
 ## Next
 
@@ -14,7 +14,7 @@ OAuth 2.1 for MCP clients, including per-machine capability grants and optional 
 - **Windows computer use.** The same class of tool on Windows, off by default.
 - **P2P / LAN file transfer.** `transfer_file` already takes a `mode`. Only `relay` is accepted. `p2p` will negotiate a direct path and keep the relay on the signaling path.
 - **Fan-out.** One prompt's tool calls applied to several machines, with a per-machine result.
-- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools. After that, a tool catalog the operator can search, hide, and alias.
+- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools, using the same hide and alias catalog.
 - **Optional Docker sandbox for `run_command`.** The shell runs in a container instead of as the agent user, for operators who want that boundary.
 - **Tray / menu-bar app and a checksum-verified one-line installer.**
 - **Telegram and Slack chat bridge.** A chat client as another front end on the same relay.

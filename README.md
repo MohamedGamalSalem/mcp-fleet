@@ -166,9 +166,19 @@ Arguments come from the tool input structs. Regenerate this table with `go run .
 | `job_status` | `job_id` (string, required) job id returned by start_job | Read status metadata for a job. The relay does not keep the job's output. |
 | `job_logs` | `job_id` (string, required) job id returned by start_job<br>`offset` (integer, optional) first log sequence to return<br>`limit` (integer, optional) max lines, default 200 | Read a page of a job's output from the machine. offset is a log sequence number; pass next_seq back to read the following page. |
 | `cancel_job` | `job_id` (string, required) job id returned by start_job | Stop a running job on the machine that owns it. |
+| `search_tools` | `query` (string, optional) case-insensitive text matched against the tool name and description; empty lists every visible tool | Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls. |
 <!-- END GENERATED TOOLS -->
 
 Paths and command working directories must resolve inside an allowed root. `run_command` and `start_job` still run a shell (`sh -c`, or `cmd /C` on Windows) as the agent user.
+
+`search_tools` lists the tools this client can call. `query` matches the name and the description. A missing `catalog.json` shows every tool under its catalog name. `fleet-relay catalog hide --name git_diff` removes that name from the list, and `fleet-relay catalog alias --name run_command --as sh` adds `sh` as another name for the same handler. Restart `fleet-relay serve` after editing the file. `catalog search` includes hidden tools; `search_tools` does not. An alias is stored in the audit log under the catalog tool it calls.
+
+```json
+{
+  "hide": ["git_diff"],
+  "alias": {"sh": "run_command"}
+}
+```
 
 ## Configuration
 
@@ -176,7 +186,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 
 | Command | Flags |
 | --- | --- |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--public-url` (origin clients use), `--tls-cert`, `--tls-key` |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key` |
 | `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer` (repeatable; omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
 | `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
@@ -187,6 +197,10 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
 | `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
+| `catalog list` | `--file` (default `catalog.json` next to `--db`) |
+| `catalog search` | `--query`, `--file`, `--db` |
+| `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
+| `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`; unalias takes `--as`; both take `--file` and `--db` |
 
 HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
@@ -253,7 +267,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts.
 - Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
-- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name.
+- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name. A call made through an alias is recorded under the catalog tool name.
 - A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.
 
 ## Roadmap

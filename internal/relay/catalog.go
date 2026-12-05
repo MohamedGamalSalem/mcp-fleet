@@ -31,6 +31,7 @@ func Catalog() []ToolDoc {
 		{Name: "job_status", Description: "Read status metadata for a job. The relay does not keep the job's output.", Input: reflect.TypeOf(jobIDIn{})},
 		{Name: "job_logs", Description: "Read a page of a job's output from the machine. offset is a log sequence number; pass next_seq back to read the following page.", Input: reflect.TypeOf(jobLogsIn{})},
 		{Name: "cancel_job", Description: "Stop a running job on the machine that owns it.", Input: reflect.TypeOf(jobIDIn{})},
+		{Name: "search_tools", Description: "Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls.", Input: reflect.TypeOf(searchToolsIn{})},
 	}
 }
 

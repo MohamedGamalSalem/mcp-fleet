@@ -19,6 +19,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 - `fleet-relay token create --name NAME --machines a,b` for a static bearer token
 - `fleet-relay oauth client list` and `fleet-relay oauth grant revoke --id ID`
 - `fleet-relay audit list --db ./data/fleet.db` (redacted tool-call log)
+- `fleet-relay catalog list` and `fleet-relay catalog hide --name TOOL` / `catalog alias --name TOOL --as ALIAS` (restart serve to apply; clients call `search_tools`)
 - `fleet-relay enroll create --name MACHINE`
 - `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR`
 - `fleet-agent run`
