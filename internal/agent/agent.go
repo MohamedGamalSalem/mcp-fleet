@@ -113,6 +113,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		start := time.Now()
 		err := a.session(ctx)
+		a.writeStatus(false)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -202,6 +203,7 @@ func (a *Agent) session(ctx context.Context) error {
 		return errors.New("relay rejected hello")
 	}
 	a.readyOnce.Do(func() { close(a.ready) })
+	a.writeStatus(true)
 	for _, ev := range a.exec.Jobs.Snapshot() {
 		a.sendJob(ctx, ev)
 	}

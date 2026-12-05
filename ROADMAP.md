@@ -1,10 +1,7 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, the optional listener controls (`--allow`, `--client-ca`), the checksum-verified installer (`scripts/install.sh`), the web dashboard at `/admin`, and device pairing (`fleet-agent enroll` without `--code`, `fleet-relay devices approve`, `/admin/pair`). The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, the optional listener controls (`--allow`, `--client-ca`), the checksum-verified installer (`scripts/install.sh`), the web dashboard at `/admin`, device pairing (`fleet-agent enroll` without `--code`, `fleet-relay devices approve`, `/admin/pair`), and `fleet-tray` (a menu-bar app when built with `-tags tray` and cgo). The items below are not.
 
-## Next
-
-- **Tray / menu-bar app.**
 
 ## Later in v0.2
 

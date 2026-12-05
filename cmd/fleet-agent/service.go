@@ -195,6 +195,47 @@ func installService(kind, exe, config, home, xdg string, uid int, run cmdRunner)
 	}
 }
 
+func controlService(kind, action string, uid int, run cmdRunner) error {
+	switch action {
+	case "start", "stop", "restart":
+	default:
+		return fmt.Errorf("unknown service action %q", action)
+	}
+	switch kind {
+	case "systemd":
+		_, err := run("systemctl", "--user", action, systemdUnitName)
+		return err
+	case "launchd":
+		target := fmt.Sprintf("gui/%d/%s", uid, launchdLabel)
+		switch action {
+		case "stop":
+			_, err := run("launchctl", "bootout", target)
+			return err
+		case "start":
+			_, err := run("launchctl", "kickstart", target)
+			return err
+		default:
+			_, err := run("launchctl", "kickstart", "-k", target)
+			return err
+		}
+	case "task":
+		switch action {
+		case "stop":
+			_, err := run("schtasks", "/End", "/TN", taskName)
+			return err
+		case "restart":
+			_, _ = run("schtasks", "/End", "/TN", taskName)
+			_, err := run("schtasks", "/Run", "/TN", taskName)
+			return err
+		default:
+			_, err := run("schtasks", "/Run", "/TN", taskName)
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown service kind %q", kind)
+	}
+}
+
 func uninstallService(kind, home, xdg string, uid int, run cmdRunner) error {
 	switch kind {
 	case "systemd":

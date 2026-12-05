@@ -34,6 +34,7 @@ echo "logs: $LOG"
 echo "== build =="
 CGO_ENABLED=0 go build -o "$RUN/bin/fleet-relay" ./cmd/fleet-relay
 CGO_ENABLED=0 go build -o "$RUN/bin/fleet-agent" ./cmd/fleet-agent
+CGO_ENABLED=0 go build -o "$RUN/bin/fleet-tray" ./cmd/fleet-tray
 RELAY=$RUN/bin/fleet-relay
 AGENT=$RUN/bin/fleet-agent
 DB=$RUN/fleet.db
@@ -55,6 +56,15 @@ $AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_W" --name workstation 
 "${TMUX[@]}" new-session -d -s e2e-laptop -- bash -c "exec $AGENT run --config $RUN/cfg/laptop.json > $LOG/laptop.log 2>&1"
 "${TMUX[@]}" new-session -d -s e2e-work -- bash -c "exec $AGENT run --config $RUN/cfg/work.json > $LOG/work.log 2>&1"
 sleep 0.5
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+  "$RUN/bin/fleet-tray" status --config "$RUN/cfg/laptop.json" | grep -q $'connected\tlaptop\t' && break
+  sleep 0.2
+done
+"$RUN/bin/fleet-tray" status --config "$RUN/cfg/laptop.json" | grep -q $'connected\tlaptop\t' || {
+  echo "tray status did not show the laptop connected" >&2
+  "$RUN/bin/fleet-tray" status --config "$RUN/cfg/laptop.json" >&2 || true
+  exit 1
+}
 
 $RELAY token create --name both --machines laptop,workstation --db "$DB" > "$LOG/token-both.txt"
 $RELAY token create --name one --machines laptop --grant laptop=read,write,shell,git,transfer --db "$DB" > "$LOG/token-one.txt"
@@ -560,7 +570,7 @@ services:
 EOF
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down -v >/dev/null 2>&1 || true
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in $(seq 1 40); do
   $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true
   grep -q 'TLS is off' "$LOG/compose.log" && break
   sleep 0.3

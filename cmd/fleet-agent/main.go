@@ -61,7 +61,7 @@ func usage() {
 Usage:
   fleet-agent enroll --relay URL --name NAME --root DIR [--code CODE] [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
   fleet-agent run [--config PATH] [--approval] [--no-keep-awake]
-  fleet-agent service install|uninstall|status [--config PATH]
+  fleet-agent service install|uninstall|start|stop|restart|status [--config PATH]
   fleet-agent print-service systemd|launchd|task [--config PATH]
 
 --root is an allow-list. File tools and command working directories must stay
@@ -190,6 +190,7 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	cfg.StatusPath = agent.StatusFile(path)
 	if *approval {
 		cfg.RequireApproval = true
 	}
@@ -229,7 +230,7 @@ func serviceCmd(args []string) error {
 	}
 	action := args[0]
 	switch action {
-	case "install", "uninstall", "status":
+	case "install", "uninstall", "status", "start", "stop", "restart":
 	default:
 		return fmt.Errorf("unknown service command %q", action)
 	}
@@ -248,6 +249,8 @@ func serviceCmd(args []string) error {
 		return err
 	}
 	switch action {
+	case "start", "stop", "restart":
+		return controlService(kind, action, os.Getuid(), runExternal)
 	case "install":
 		path, err := configPath(*config)
 		if err != nil {
