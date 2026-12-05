@@ -39,7 +39,15 @@ flowchart LR
 
 ## Quickstart
 
-Go 1.25 or newer.
+Install both binaries, after the script checks the archive against `checksums.txt` from the release:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh
+```
+
+`FLEET_VERSION=v0.2.0` selects a release. `FLEET_PREFIX` selects the directory (the default is `/usr/local/bin` when that directory is writable, otherwise `~/.local/bin`). Set `GITHUB_TOKEN` when the release is private.
+
+Or build from source. Go 1.25 or newer.
 
 ```bash
 # terminal 1

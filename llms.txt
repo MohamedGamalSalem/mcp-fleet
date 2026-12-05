@@ -22,6 +22,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 - `fleet-relay catalog list` and `fleet-relay catalog hide --name TOOL` / `catalog alias --name TOOL --as ALIAS` (restart serve to apply; clients call `search_tools`)
 - `fleet-relay enroll create --name MACHINE`
 - `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR` (`--docker-sandbox` runs shell commands in a container; `--tls-cert` and `--tls-key` present a client certificate)
+- `curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh` (checks `checksums.txt` before install)
 - `fleet-agent run` (`--no-keep-awake` leaves sleep enabled)
 - `fleet-agent service install|uninstall|status` (systemd user unit, launchd agent, or Windows logon task)
 - `go test ./...`

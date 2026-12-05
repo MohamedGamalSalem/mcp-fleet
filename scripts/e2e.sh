@@ -201,6 +201,45 @@ else
   exit 1
 fi
 
+echo "== installer =="
+REL=$RUN/release
+mkdir -p "$REL"
+case $(uname -m) in
+  x86_64|amd64) IARCH=amd64 ;;
+  aarch64|arm64) IARCH=arm64 ;;
+  *) echo "installer test: unsupported arch $(uname -m)" >&2; exit 1 ;;
+esac
+IOS=$(uname -s | tr '[:upper:]' '[:lower:]')
+IARC="mcp-fleet_9.9.9_${IOS}_${IARCH}.tar.gz"
+tar -C "$RUN/bin" -czf "$REL/$IARC" fleet-relay fleet-agent
+( cd "$REL" && sha256sum "$IARC" > checksums.txt )
+python3 -m http.server --bind 127.0.0.1 8795 --directory "$REL" > "$LOG/install-http.log" 2>&1 &
+INSTALL_HTTP=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  curl -fsS http://127.0.0.1:8795/checksums.txt >/dev/null 2>&1 && break
+  sleep 0.2
+done
+curl -fsS http://127.0.0.1:8795/checksums.txt >/dev/null
+FLEET_VERSION=9.9.9 FLEET_RELEASE_BASE=http://127.0.0.1:8795 FLEET_PREFIX="$RUN/installed" sh scripts/install.sh
+"$RUN/installed/fleet-relay" version >/dev/null
+"$RUN/installed/fleet-agent" version >/dev/null
+cmp "$RUN/bin/fleet-relay" "$RUN/installed/fleet-relay"
+cmp "$RUN/bin/fleet-agent" "$RUN/installed/fleet-agent"
+printf x >> "$REL/$IARC"
+if FLEET_VERSION=9.9.9 FLEET_RELEASE_BASE=http://127.0.0.1:8795 FLEET_PREFIX="$RUN/installed-bad" sh scripts/install.sh >"$LOG/install-bad.txt" 2>&1; then
+  echo "installer accepted a tampered archive" >&2
+  kill "$INSTALL_HTTP" >/dev/null 2>&1 || true
+  exit 1
+fi
+if [[ -e "$RUN/installed-bad/fleet-relay" || -e "$RUN/installed-bad/fleet-agent" ]]; then
+  echo "tampered install wrote a binary" >&2
+  kill "$INSTALL_HTTP" >/dev/null 2>&1 || true
+  exit 1
+fi
+grep -q 'checksum mismatch' "$LOG/install-bad.txt"
+kill "$INSTALL_HTTP" >/dev/null 2>&1 || true
+wait "$INSTALL_HTTP" 2>/dev/null || true
+
 echo "== source allow list =="
 ALLOW_DENY_DB=$RUN/allow-deny.db
 ALLOW_OK_DB=$RUN/allow-ok.db
