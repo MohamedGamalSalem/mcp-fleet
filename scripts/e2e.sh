@@ -11,7 +11,7 @@ LOG=$RUN/logs
 mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
 cleanup() {
   if [[ -n "${DOCKER:-}" ]]; then
-    $DOCKER compose down >/dev/null 2>&1 || true
+    $DOCKER compose down -v >/dev/null 2>&1 || true
   fi
   for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent e2e-pair; do
     tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
@@ -110,6 +110,25 @@ if ! grep -q 'keep-awake' "$LOG/laptop.log"; then
   cat "$LOG/laptop.log" >&2
   exit 1
 fi
+
+echo "== admin dashboard =="
+# The tool test stops both agents. Bring them back so the dashboard can
+# show a live machine and a paused tool call.
+"${TMUX[@]}" kill-session -t e2e-laptop >/dev/null 2>&1 || true
+"${TMUX[@]}" kill-session -t e2e-work >/dev/null 2>&1 || true
+"${TMUX[@]}" new-session -d -s e2e-laptop -- bash -c "exec $AGENT run --config $RUN/cfg/laptop.json > $LOG/laptop-admin.log 2>&1"
+"${TMUX[@]}" new-session -d -s e2e-work -- bash -c "exec $AGENT run --config $RUN/cfg/work.json > $LOG/work-admin.log 2>&1"
+sleep 0.8
+$RELAY enroll create --name spare --db "$DB" > "$LOG/enroll-spare.txt"
+CODE_S=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-spare.txt")
+$AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_S" --name spare --root "$RUN/laptop" --config "$RUN/cfg/spare.json"
+$RELAY oauth code --db "$DB" > "$LOG/admin-code.txt"
+ADMIN_CODE=$(sed -n 's/^approval code: //p' "$LOG/admin-code.txt")
+FLEET_E2E_URL=http://127.0.0.1:8787 \
+FLEET_E2E_TOKEN="$TOKEN_BOTH" \
+FLEET_E2E_ADMIN_CODE="$ADMIN_CODE" \
+FLEET_E2E_WORK="$RUN/work" \
+  go test -tags e2e -count=1 -timeout 120s -run TestAdminDashboard ./internal/e2e
 
 echo "== tool catalog =="
 CAT=$RUN/catalog.json
@@ -539,6 +558,7 @@ services:
   relay:
     command: ["serve", "--listen", ":8787", "--db", "/data/fleet.db", "--public-url", "https://localhost:8443"]
 EOF
+$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down -v >/dev/null 2>&1 || true
 $DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
 for _ in 1 2 3 4 5 6 7 8 9 10; do
   $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true

@@ -98,6 +98,7 @@ var pairPage = template.Must(template.New("pair").Parse(`<!DOCTYPE html>
     <button type="submit">Sign in</button>
   </form>
 {{else}}
+  <p><a href="/admin">Devices</a></p>
   <h1>Approve a device</h1>
   <p class="muted">The agent prints a one-time code. Pending requests are listed without that code.</p>
   {{if .Error}}<p>{{.Error}}</p>{{end}}
@@ -204,14 +205,6 @@ func (s *Server) pairSession(r *http.Request) (store.AdminSession, bool) {
 		return store.AdminSession{}, false
 	}
 	return sess, true
-}
-
-func (s *Server) sameOrigin(r *http.Request) bool {
-	want := s.origin(r)
-	if got := strings.TrimRight(r.Header.Get("Origin"), "/"); got != "" {
-		return got == want
-	}
-	return false
 }
 
 func (s *Server) pairPostOK(w http.ResponseWriter, r *http.Request, sess store.AdminSession) bool {

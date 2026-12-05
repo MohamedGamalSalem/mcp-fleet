@@ -40,14 +40,16 @@ func ValidName(name string) bool {
 
 // Machine is a registered computer. The credential itself is not loaded.
 type Machine struct {
-	ID        string
-	Name      string
-	Hostname  string
-	OS        string
-	Arch      string
-	CreatedAt time.Time
-	LastSeen  *time.Time
-	RevokedAt *time.Time
+	ID           string
+	Name         string
+	Hostname     string
+	OS           string
+	Arch         string
+	AgentVersion string
+	CreatedAt    time.Time
+	LastSeen     *time.Time
+	PausedAt     *time.Time
+	RevokedAt    *time.Time
 }
 
 // Token is an AI-client credential record. The bearer token itself is not loaded.
@@ -144,10 +146,10 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(schemaV2 + auditTables + sessionTables); err != nil {
 			return err
 		}
-		if _, err := s.db.Exec(`PRAGMA user_version = 4`); err != nil {
+		if err := s.migrateV4ToV5(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		return s.migrateV5ToV6()
 	case 1:
 		if err := s.migrateV1ToV2(); err != nil {
 			return err
@@ -158,7 +160,10 @@ func (s *Store) migrate() error {
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 2:
 		if err := s.migrateV2ToV3(); err != nil {
 			return err
@@ -166,15 +171,26 @@ func (s *Store) migrate() error {
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 3:
 		if err := s.migrateV3ToV4(); err != nil {
 			return err
 		}
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 4:
-		return s.migrateV4ToV5()
+		if err := s.migrateV4ToV5(); err != nil {
+			return err
+		}
+		return s.migrateV5ToV6()
 	case 5:
+		return s.migrateV5ToV6()
+	case 6:
 		return nil
 	default:
 		return fmt.Errorf("unsupported database version %d", v)
@@ -216,6 +232,27 @@ func (s *Store) migrateV3ToV4() error {
 
 func (s *Store) migrateV4ToV5() error {
 	stmts := []string{
+		`ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE machines ADD COLUMN paused_at INTEGER`,
+		`CREATE TABLE admin_sessions (
+		  id TEXT PRIMARY KEY,
+		  token_hash BLOB NOT NULL UNIQUE,
+		  csrf TEXT NOT NULL,
+		  created_at INTEGER NOT NULL,
+		  expires_at INTEGER NOT NULL
+		)`,
+		`PRAGMA user_version = 5`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) migrateV5ToV6() error {
+	stmts := []string{
 		`CREATE TABLE pairing_codes (
 		  id TEXT PRIMARY KEY,
 		  code_hash BLOB NOT NULL UNIQUE,
@@ -228,14 +265,7 @@ func (s *Store) migrateV4ToV5() error {
 		  expires_at INTEGER NOT NULL,
 		  approved_at INTEGER
 		)`,
-		`CREATE TABLE admin_sessions (
-		  id TEXT PRIMARY KEY,
-		  token_hash BLOB NOT NULL UNIQUE,
-		  csrf TEXT NOT NULL,
-		  created_at INTEGER NOT NULL,
-		  expires_at INTEGER NOT NULL
-		)`,
-		`PRAGMA user_version = 5`,
+		`PRAGMA user_version = 6`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -404,10 +434,10 @@ func (s *Store) TouchByName(name string) error {
 }
 
 // UpdateMachineInfo stores the hello payload. It does not change the credential.
-func (s *Store) UpdateMachineInfo(name, hostname, osName, arch string) error {
+func (s *Store) UpdateMachineInfo(name, hostname, osName, arch, agentVersion string) error {
 	_, err := s.db.Exec(
-		`UPDATE machines SET hostname = ?, os = ?, arch = ?, last_seen_at = ? WHERE name = ? AND revoked_at IS NULL`,
-		hostname, osName, arch, nowMS(), name,
+		`UPDATE machines SET hostname = ?, os = ?, arch = ?, agent_version = ?, last_seen_at = ? WHERE name = ? AND revoked_at IS NULL`,
+		hostname, osName, arch, agentVersion, nowMS(), name,
 	)
 	return err
 }
@@ -415,7 +445,7 @@ func (s *Store) UpdateMachineInfo(name, hostname, osName, arch string) error {
 // GetMachine loads one machine by name.
 func (s *Store) GetMachine(name string) (Machine, error) {
 	row := s.db.QueryRow(
-		`SELECT id, name, hostname, os, arch, created_at, last_seen_at, revoked_at FROM machines WHERE name = ?`,
+		`SELECT id, name, hostname, os, arch, agent_version, created_at, last_seen_at, paused_at, revoked_at FROM machines WHERE name = ?`,
 		name,
 	)
 	m, err := scanMachine(row.Scan)
@@ -428,7 +458,7 @@ func (s *Store) GetMachine(name string) (Machine, error) {
 // ListMachines returns every machine, including revoked ones.
 func (s *Store) ListMachines() ([]Machine, error) {
 	rows, err := s.db.Query(
-		`SELECT id, name, hostname, os, arch, created_at, last_seen_at, revoked_at FROM machines ORDER BY name`,
+		`SELECT id, name, hostname, os, arch, agent_version, created_at, last_seen_at, paused_at, revoked_at FROM machines ORDER BY name`,
 	)
 	if err != nil {
 		return nil, err
@@ -448,13 +478,14 @@ func (s *Store) ListMachines() ([]Machine, error) {
 func scanMachine(scan func(dest ...any) error) (Machine, error) {
 	var m Machine
 	var created int64
-	var seen, revoked sql.NullInt64
-	err := scan(&m.ID, &m.Name, &m.Hostname, &m.OS, &m.Arch, &created, &seen, &revoked)
+	var seen, paused, revoked sql.NullInt64
+	err := scan(&m.ID, &m.Name, &m.Hostname, &m.OS, &m.Arch, &m.AgentVersion, &created, &seen, &paused, &revoked)
 	if err != nil {
 		return Machine{}, err
 	}
 	m.CreatedAt = time.UnixMilli(created)
 	m.LastSeen = timePtr(seen)
+	m.PausedAt = timePtr(paused)
 	m.RevokedAt = timePtr(revoked)
 	return m, nil
 }

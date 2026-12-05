@@ -59,6 +59,10 @@ The commands are in the README section [Connect any MCP client](../README.md#con
 
 Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page, and on the operator account that can read the relay database. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls; see the README security section.
 
+## Dashboard
+
+`/admin` is the operator dashboard. It is served by `fleet-relay` from files embedded in the binary. Sign-in uses a one-time code from `fleet-relay oauth code`, the same code the MCP approval page accepts. The code is stored as a SHA-256 hash and works once. A successful sign-in sets an `HttpOnly` `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` when the relay origin is `https`. Each later POST carries the CSRF token from the page and must come from that origin. The dashboard lists devices, OAuth clients, grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay. The same session opens `/admin/pair`.
+
 ## Device pairing
 
 `fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or by signing in at `/admin/pair` with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked; the running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
