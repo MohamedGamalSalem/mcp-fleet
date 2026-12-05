@@ -32,9 +32,10 @@ func (s *Server) recordAudit(ctx context.Context, req mcp.Request, result mcp.Re
 		return
 	}
 	tokenName := tokenNameOf(ctx, req)
+	toolName := s.tools.canonical(params.Name)
 	machine := machineFromArgs(params.Arguments)
 	if machine == "" {
-		machine = s.machineForJob(params.Name, params.Arguments)
+		machine = s.machineForJob(toolName, params.Arguments)
 	}
 	okCall := callErr == nil
 	errText := ""
@@ -51,13 +52,13 @@ func (s *Server) recordAudit(ctx context.Context, req mcp.Request, result mcp.Re
 		CreatedAt: time.Now().UTC(),
 		TokenName: tokenName,
 		Machine:   machine,
-		Tool:      params.Name,
+		Tool:      toolName,
 		Args:      redact.Args(params.Arguments),
 		OK:        okCall,
 		Error:     clipErr(redact.Text(errText)),
 	}
 	if err := s.Store.AddAudit(ev); err != nil {
-		s.Log.Error("audit write failed", "tool", params.Name, "err", err.Error())
+		s.Log.Error("audit write failed", "tool", toolName, "err", err.Error())
 	}
 }
 

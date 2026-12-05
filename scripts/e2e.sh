@@ -111,6 +111,21 @@ if ! grep -q 'keep-awake' "$LOG/laptop.log"; then
   exit 1
 fi
 
+echo "== tool catalog =="
+CAT=$RUN/catalog.json
+$RELAY catalog hide --name git_diff --file "$CAT" >/dev/null
+$RELAY catalog alias --name run_command --as sh --file "$CAT" >/dev/null
+LIST=$($RELAY catalog list --file "$CAT")
+printf '%s\n' "$LIST" | grep -q $'hidden\tgit_diff\t' || { echo "catalog did not hide git_diff" >&2; printf '%s\n' "$LIST" >&2; exit 1; }
+printf '%s\n' "$LIST" | grep -q $'alias\tsh\trun_command\t' || { echo "catalog did not alias sh" >&2; printf '%s\n' "$LIST" >&2; exit 1; }
+FOUND=$($RELAY catalog search --query 'git diff' --file "$CAT")
+printf '%s\n' "$FOUND" | grep -q $'hidden\tgit_diff\t' || { echo "catalog search missed git_diff" >&2; printf '%s\n' "$FOUND" >&2; exit 1; }
+CAT_MODE=$(stat -c '%a' "$CAT")
+if [[ "$CAT_MODE" != "600" ]]; then
+  echo "catalog mode $CAT_MODE" >&2
+  exit 1
+fi
+
 echo "== audit log =="
 AUDIT=$($RELAY audit list --limit 200 --db "$DB")
 printf '%s\n' "$AUDIT" | grep -q $'tool=run_command' || { echo "audit missing run_command" >&2; printf '%s\n' "$AUDIT" >&2; exit 1; }

@@ -14,33 +14,75 @@ import (
 )
 
 func (s *Server) registerTools() {
-	c := catalogByName()
-	tool := func(name string) *mcp.Tool {
-		d, ok := c[name]
-		if !ok {
-			panic("mcp tool " + name + " is missing from the catalog")
-		}
-		return &mcp.Tool{Name: d.Name, Description: d.Description}
+	regs := map[string]func(name, desc string){
+		"list_machines": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolListMachines)
+		},
+		"run_command": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolRunCommand)
+		},
+		"read_file": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolReadFile)
+		},
+		"write_file": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolWriteFile)
+		},
+		"edit_file": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolEditFile)
+		},
+		"list_dir": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolListDir)
+		},
+		"search_files": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSearch)
+		},
+		"git_status": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolGitStatus)
+		},
+		"git_diff": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolGitDiff)
+		},
+		"transfer_file": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolTransfer)
+		},
+		"start_job": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolStartJob)
+		},
+		"job_status": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolJobStatus)
+		},
+		"job_logs": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolJobLogs)
+		},
+		"cancel_job": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolCancelJob)
+		},
+		"search_tools": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSearchTools)
+		},
+		"start_session": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolStartSession)
+		},
+		"session_write": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSessionWrite)
+		},
+		"session_read": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolSessionRead)
+		},
+		"list_sessions": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolListSessions)
+		},
+		"kill_session": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolKillSession)
+		},
 	}
-	mcp.AddTool(s.mcp, tool("list_machines"), s.toolListMachines)
-	mcp.AddTool(s.mcp, tool("run_command"), s.toolRunCommand)
-	mcp.AddTool(s.mcp, tool("read_file"), s.toolReadFile)
-	mcp.AddTool(s.mcp, tool("write_file"), s.toolWriteFile)
-	mcp.AddTool(s.mcp, tool("edit_file"), s.toolEditFile)
-	mcp.AddTool(s.mcp, tool("list_dir"), s.toolListDir)
-	mcp.AddTool(s.mcp, tool("search_files"), s.toolSearch)
-	mcp.AddTool(s.mcp, tool("git_status"), s.toolGitStatus)
-	mcp.AddTool(s.mcp, tool("git_diff"), s.toolGitDiff)
-	mcp.AddTool(s.mcp, tool("transfer_file"), s.toolTransfer)
-	mcp.AddTool(s.mcp, tool("start_job"), s.toolStartJob)
-	mcp.AddTool(s.mcp, tool("job_status"), s.toolJobStatus)
-	mcp.AddTool(s.mcp, tool("job_logs"), s.toolJobLogs)
-	mcp.AddTool(s.mcp, tool("cancel_job"), s.toolCancelJob)
-	mcp.AddTool(s.mcp, tool("start_session"), s.toolStartSession)
-	mcp.AddTool(s.mcp, tool("session_write"), s.toolSessionWrite)
-	mcp.AddTool(s.mcp, tool("session_read"), s.toolSessionRead)
-	mcp.AddTool(s.mcp, tool("list_sessions"), s.toolListSessions)
-	mcp.AddTool(s.mcp, tool("kill_session"), s.toolKillSession)
+	for _, tool := range s.tools.offered() {
+		reg, ok := regs[tool.Canonical]
+		if !ok {
+			panic("mcp tool " + tool.Canonical + " has no handler")
+		}
+		reg(tool.Name, tool.Description)
+	}
 }
 
 type listOut struct {
@@ -554,6 +596,26 @@ func (s *Server) forwardText(ctx context.Context, machine, tool string, args map
 		return nil, nil, err
 	}
 	return textResult(limits.Truncate(res.Content, limits.MaxToolOutput))
+}
+
+type searchToolsIn struct {
+	Query string `json:"query,omitempty" jsonschema:"case-insensitive text matched against the tool name and description; empty lists every visible tool"`
+}
+
+func (s *Server) toolSearchTools(ctx context.Context, req *mcp.CallToolRequest, in searchToolsIn) (*mcp.CallToolResult, any, error) {
+	if tokenInfo(ctx, req) == nil {
+		return nil, nil, fmt.Errorf("unauthenticated")
+	}
+	s.Log.Info("tool", "name", s.tools.canonical("search_tools"))
+	hits := s.tools.search(in.Query)
+	if hits == nil {
+		hits = []ToolHit{}
+	}
+	body, err := json.MarshalIndent(hits, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return textResult(string(body))
 }
 
 func textResult(s string) (*mcp.CallToolResult, any, error) {

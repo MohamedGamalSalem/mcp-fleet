@@ -36,6 +36,7 @@ func Catalog() []ToolDoc {
 		{Name: "session_read", Description: "Read terminal output from an absolute byte offset. Pass next_offset back to read what followed.", Input: reflect.TypeOf(sessionReadIn{})},
 		{Name: "list_sessions", Description: "List interactive terminals on a machine. Omit machine to list every terminal this token may see.", Input: reflect.TypeOf(sessionListIn{})},
 		{Name: "kill_session", Description: "Stop an interactive terminal.", Input: reflect.TypeOf(sessionIDIn{})},
+		{Name: "search_tools", Description: "Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls.", Input: reflect.TypeOf(searchToolsIn{})},
 	}
 }
 
