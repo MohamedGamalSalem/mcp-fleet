@@ -1,10 +1,10 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), and the optional Docker sandbox for `run_command` and `start_job`. The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, and the optional listener controls (`--allow`, `--client-ca`). The items below are not.
 
 ## Next
 
-- **Optional mTLS or an IP allow-list** on the relay listener.
+- **Checksum-verified one-line installer.**
 
 ## Later in v0.2
 

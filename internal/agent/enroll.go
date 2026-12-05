@@ -15,6 +15,12 @@ import (
 
 // EnrollRemote exchanges a one-time code for a machine credential.
 func EnrollRemote(ctx context.Context, relay, code, name string) (machineID, credential string, err error) {
+	return EnrollRemoteClient(ctx, relay, code, name, nil)
+}
+
+// EnrollRemoteClient is EnrollRemote with the HTTP client the agent uses
+// for a private CA or a client certificate. A nil client uses the default.
+func EnrollRemoteClient(ctx context.Context, relay, code, name string, client *http.Client) (machineID, credential string, err error) {
 	relay = strings.TrimRight(relay, "/")
 	host, _ := os.Hostname()
 	body, err := json.Marshal(map[string]string{
@@ -32,7 +38,13 @@ func EnrollRemote(ctx context.Context, relay, code, name string) (machineID, cre
 		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 30 * time.Second}
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	} else if client.Timeout == 0 {
+		clone := *client
+		clone.Timeout = 30 * time.Second
+		client = &clone
+	}
 	res, err := client.Do(req)
 	if err != nil {
 		return "", "", err

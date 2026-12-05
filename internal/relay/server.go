@@ -34,6 +34,9 @@ type Server struct {
 	// Empty means the origin is taken from the request, and from
 	// X-Forwarded-Proto / X-Forwarded-Host when the peer is loopback.
 	PublicURL string
+	// Allow is the TCP sources that may connect. Nil allows every source.
+	// The check uses the connection address, not X-Forwarded-For.
+	Allow *AllowList
 
 	mcp        *mcp.Server
 	limit      ipLimit
@@ -97,7 +100,21 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/token", s.handleToken)
 	mux.HandleFunc("/register", s.handleRegister)
 	mux.HandleFunc("/revoke", s.handleRevoke)
-	return mux
+	return s.allowSources(mux)
+}
+
+func (s *Server) allowSources(next http.Handler) http.Handler {
+	if s.Allow == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ip := net.ParseIP(clientIP(r))
+		if !s.Allow.Allows(ip) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) protectMCP(next http.Handler) http.Handler {

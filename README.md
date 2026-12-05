@@ -117,7 +117,7 @@ There is no client-specific code in the relay. Every client uses the same discov
 | Cursor | In `~/.cursor/mcp.json` or `.cursor/mcp.json`: `{"mcpServers":{"fleet":{"url":"https://<host>/mcp"}}}`. Cursor registers a public client and uses PKCE. |
 | Windsurf / Cascade | In the MCP config file: `{"mcpServers":{"fleet":{"serverUrl":"https://<host>/mcp"}}}`. Cascade supports OAuth on Streamable HTTP. |
 
-Commands above are the ones in each product's current docs: [Claude Code](https://code.claude.com/docs/en/mcp), [OpenCode](https://opencode.ai/docs/mcp-servers/), [Pi](https://docs.pi.dev/latest/mcp), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), [Codex](https://learn.chatgpt.com/docs/developer-commands), [Cursor](https://cursor.com/docs/mcp), [Windsurf](https://docs.devin.ai/windsurf/plugins/cascade/mcp). Turn on MFA on the ChatGPT or Claude account that holds the connector.
+Commands above are the ones in each product's current docs: [Claude Code](https://code.claude.com/docs/en/mcp), [OpenCode](https://opencode.ai/docs/mcp-servers/), [Pi](https://docs.pi.dev/latest/mcp), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), [Codex](https://learn.chatgpt.com/docs/developer-commands), [Cursor](https://cursor.com/docs/mcp), [Windsurf](https://docs.devin.ai/windsurf/plugins/cascade/mcp). Turn on MFA on the ChatGPT or Claude account that holds the connector, and on the operator account that can read the relay database.
 
 VS Code's published MCP config requires `oauth.clientId` for its OAuth object, so a dynamically registered public client is not the documented path. Use a static bearer header instead.
 
@@ -189,7 +189,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 
 | Command | Flags |
 | --- | --- |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key` |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR; omit to allow every source) |
 | `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer` (repeatable; omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
 | `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
@@ -213,7 +213,7 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`) |
+| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
 | `run` | `--config`, `--approval`, `--no-keep-awake` |
 | `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
 | `service uninstall` | Removes that unit or task. |
@@ -268,7 +268,9 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - Client tokens (`flt_`), refresh tokens (`frt_`), client secrets (`fcs_`), and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
 - OAuth access tokens are bound to the MCP resource URL. Static bearer tokens have no audience and no expiry unless `--ttl` is set. An empty capability grant means every capability; a stored grant is enforced per machine on each tool.
 - Redirect URIs registered by a client must be `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. Loopback ports may differ from the registered URI. The approval page accepts only a one-time code from `fleet-relay oauth code`.
-- Turn on MFA for the ChatGPT or Claude account that is allowed to open the approval page. The relay has one operator, not an account system.
+- Turn on MFA for every account that can open the approval page or read the relay database. That is the ChatGPT or Claude account that holds the connector, and the operator account on the machine that runs `fleet-relay`. The relay has no user accounts, so it cannot enforce MFA itself.
+- `--allow` limits which TCP sources can open a connection. A bare address is one host. The check uses the connection address, not `X-Forwarded-For`. When Caddy terminates TLS in front of a loopback relay, the peer is Caddy; put the client restriction on Caddy in that setup, or terminate TLS on `fleet-relay` and set `--allow` there.
+- `--client-ca` requires a client certificate signed by that CA on every TLS connection, including agents and MCP clients. `fleet-agent enroll --tls-cert` and `--tls-key` store the certificate the agent presents. Hosted browser connectors usually cannot present a client certificate. Use `--allow` when those connectors connect to the relay, and use `--client-ca` when every client, including each agent, can present one.
 - `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
 - A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
 - On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.

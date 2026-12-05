@@ -58,7 +58,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME]
+  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
   fleet-agent run [--config PATH] [--approval] [--no-keep-awake]
   fleet-agent service install|uninstall|status [--config PATH]
   fleet-agent print-service systemd|launchd|task [--config PATH]
@@ -99,6 +99,9 @@ func enroll(args []string) error {
 	var roots stringList
 	fs.Var(&roots, "root", "allowed root directory (repeatable)")
 	approval := fs.Bool("approval", false, "require approval for mutating tools and commands")
+	tlsCert := fs.String("tls-cert", "", "client certificate presented to the relay")
+	tlsKey := fs.String("tls-key", "", "private key for --tls-cert")
+	tlsCA := fs.String("tls-ca", "", "PEM CA for the relay certificate")
 	dockerSandbox := fs.Bool("docker-sandbox", false, "run shell commands in a container")
 	dockerImage := fs.String("docker-image", "", "container image (default alpine:3.22)")
 	dockerNetwork := fs.String("docker-network", "", "docker network (default none)")
@@ -110,12 +113,19 @@ func enroll(args []string) error {
 	if *relay == "" || *code == "" || *name == "" || len(roots) == 0 {
 		return fmt.Errorf("--relay, --code, --name, and at least one --root are required")
 	}
+	if (*tlsCert == "") != (*tlsKey == "") {
+		return fmt.Errorf("--tls-cert and --tls-key must be set together")
+	}
 	path, err := configPath(*config)
 	if err != nil {
 		return err
 	}
 	ctx := context.Background()
-	id, cred, err := agent.EnrollRemote(ctx, *relay, *code, *name)
+	httpClient, err := (agent.Config{TLSCert: *tlsCert, TLSKey: *tlsKey, TLSCA: *tlsCA}).HTTPClient()
+	if err != nil {
+		return err
+	}
+	id, cred, err := agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
 	if err != nil {
 		return err
 	}
@@ -126,6 +136,9 @@ func enroll(args []string) error {
 		Credential:      cred,
 		AllowedRoots:    []string(roots),
 		RequireApproval: *approval,
+		TLSCert:         *tlsCert,
+		TLSKey:          *tlsKey,
+		TLSCA:           *tlsCA,
 		DockerSandbox:   *dockerSandbox,
 		DockerImage:     *dockerImage,
 		DockerNetwork:   *dockerNetwork,

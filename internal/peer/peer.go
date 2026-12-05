@@ -54,7 +54,13 @@ func Accept(w http.ResponseWriter, r *http.Request, h Handler) (*Session, error)
 
 // Dial opens a client connection. url may be http(s); the library upgrades it.
 func Dial(ctx context.Context, url string, header http.Header, h Handler) (*Session, error) {
-	return dial(ctx, url, header, h, nil)
+	return DialClient(ctx, url, header, h, nil)
+}
+
+// DialClient is Dial with an HTTP client. A nil client uses the default.
+// The client is how an agent presents a TLS certificate.
+func DialClient(ctx context.Context, url string, header http.Header, h Handler, client *http.Client) (*Session, error) {
+	return dial(ctx, url, header, h, client)
 }
 
 func dial(ctx context.Context, url string, header http.Header, h Handler, client *http.Client) (*Session, error) {
