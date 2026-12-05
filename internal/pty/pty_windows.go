@@ -13,6 +13,8 @@ const (
 	extendedStartupInfoPresent = 0x00080000
 	createUnicodeEnvironment   = 0x00000400
 	procThreadAttributePseudo  = 0x00020016
+	handleFlagInherit          = 0x00000001
+	lmemFixed                  = 0x0000
 )
 
 func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
@@ -32,6 +34,10 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 		syscall.CloseHandle(inWrite)
 		return nil, err
 	}
+	// The ends we keep must not be inherited, or the child holds them open.
+	_ = syscall.SetHandleInformation(inWrite, handleFlagInherit, 0)
+	_ = syscall.SetHandleInformation(outRead, handleFlagInherit, 0)
+
 	hpc, err := createPseudoConsole(cols, rows, inRead, outWrite)
 	syscall.CloseHandle(inRead)
 	syscall.CloseHandle(outWrite)
@@ -47,15 +53,19 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 		syscall.CloseHandle(outRead)
 		return nil, err
 	}
+	in := &handleFile{h: inWrite}
+	out := &handleFile{h: outRead}
 	return &Console{
-		r: osFile(outRead),
-		w: osFile(inWrite),
+		r: out,
+		w: in,
 		wait: func() error {
 			_, err := syscall.WaitForSingleObject(proc, syscall.INFINITE)
 			closePseudoConsole(hpc)
+			syscall.CloseHandle(proc)
 			return err
 		},
 		kill: func() {
+			out.cancel()
 			_ = syscall.TerminateProcess(proc, 1)
 		},
 	}, nil
@@ -70,14 +80,13 @@ func pipe() (r, w syscall.Handle, err error) {
 }
 
 func createPseudoConsole(cols, rows int, input, output syscall.Handle) (syscall.Handle, error) {
-	kernel := syscall.NewLazyDLL("kernel32.dll")
-	proc := kernel.NewProc("CreatePseudoConsole")
-	coord := uintptr(uint32(cols) | uint32(rows)<<16)
+	proc := syscall.NewLazyDLL("kernel32.dll").NewProc("CreatePseudoConsole")
+	coord := uint32(uint16(cols)) | uint32(uint16(rows))<<16
 	var hpc syscall.Handle
-	r, _, err := proc.Call(coord, uintptr(input), uintptr(output), 0, uintptr(unsafe.Pointer(&hpc)))
-	if r != 0 {
+	hr, _, err := proc.Call(uintptr(coord), uintptr(input), uintptr(output), 0, uintptr(unsafe.Pointer(&hpc)))
+	if hr != 0 {
 		if err == nil || err == syscall.Errno(0) {
-			err = fmt.Errorf("CreatePseudoConsole 0x%x", r)
+			return 0, fmt.Errorf("CreatePseudoConsole 0x%x", hr)
 		}
 		return 0, err
 	}
@@ -93,40 +102,41 @@ func closePseudoConsole(h syscall.Handle) {
 
 func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error) {
 	kernel := syscall.NewLazyDLL("kernel32.dll")
-	init := kernel.NewProc("InitializeProcThreadAttributeList")
+	initList := kernel.NewProc("InitializeProcThreadAttributeList")
 	update := kernel.NewProc("UpdateProcThreadAttribute")
 	del := kernel.NewProc("DeleteProcThreadAttributeList")
-	create := kernel.NewProc("CreateProcessW")
+	localAlloc := kernel.NewProc("LocalAlloc")
+	localFree := kernel.NewProc("LocalFree")
 
 	var size uintptr
-	_, _, _ = init.Call(0, 1, 0, uintptr(unsafe.Pointer(&size)))
+	initList.Call(0, 1, 0, uintptr(unsafe.Pointer(&size)))
 	if size == 0 {
 		return 0, fmt.Errorf("InitializeProcThreadAttributeList returned no size")
 	}
-	list := make([]byte, size)
-	r, _, err := init.Call(uintptr(unsafe.Pointer(&list[0])), 1, 0, uintptr(unsafe.Pointer(&size)))
+	alloc, _, err := localAlloc.Call(lmemFixed, size)
+	if alloc == 0 {
+		return 0, fmt.Errorf("LocalAlloc: %v", err)
+	}
+	defer localFree.Call(alloc)
+	r, _, err := initList.Call(alloc, 1, 0, uintptr(unsafe.Pointer(&size)))
 	if r == 0 {
 		return 0, fmt.Errorf("InitializeProcThreadAttributeList: %v", err)
 	}
-	defer del.Call(uintptr(unsafe.Pointer(&list[0])))
-	r, _, err = update.Call(
-		uintptr(unsafe.Pointer(&list[0])),
-		0,
-		procThreadAttributePseudo,
-		uintptr(unsafe.Pointer(&hpc)),
-		unsafe.Sizeof(hpc),
-		0,
-		0,
-	)
+	defer del.Call(alloc)
+	r, _, err = update.Call(alloc, 0, procThreadAttributePseudo, uintptr(unsafe.Pointer(&hpc)), unsafe.Sizeof(hpc), 0, 0)
 	if r == 0 {
 		return 0, fmt.Errorf("UpdateProcThreadAttribute: %v", err)
 	}
 
-	line := cmd.Path
-	if len(cmd.Args) > 0 {
-		line = joinCommand(cmd.Args)
+	line := joinCommand(cmd.Args)
+	if line == "" {
+		line = cmd.Path
 	}
 	cmdLine, err := syscall.UTF16PtrFromString(line)
+	if err != nil {
+		return 0, err
+	}
+	app, err := syscall.UTF16PtrFromString(cmd.Path)
 	if err != nil {
 		return 0, err
 	}
@@ -138,26 +148,31 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		}
 	}
 	si := startupInfoEx{}
-	si.cb = uint32(unsafe.Sizeof(si))
-	si.lpAttributeList = uintptr(unsafe.Pointer(&list[0]))
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.attr = alloc
 	var pi syscall.ProcessInformation
-	r, _, err = create.Call(
-		0,
-		uintptr(unsafe.Pointer(cmdLine)),
-		0,
-		0,
-		1,
-		uintptr(extendedStartupInfoPresent|createUnicodeEnvironment),
-		uintptr(unsafe.Pointer(envBlock(cmd.Env))),
-		uintptr(unsafe.Pointer(dir)),
-		uintptr(unsafe.Pointer(&si)),
-		uintptr(unsafe.Pointer(&pi)),
+	err = syscall.CreateProcess(
+		app,
+		cmdLine,
+		nil,
+		nil,
+		true,
+		extendedStartupInfoPresent|createUnicodeEnvironment,
+		envBlock(cmd.Env),
+		dir,
+		&si.StartupInfo,
+		&pi,
 	)
-	if r == 0 {
-		return 0, fmt.Errorf("CreateProcessW: %v", err)
+	if err != nil {
+		return 0, err
 	}
 	syscall.CloseHandle(pi.Thread)
 	return pi.Process, nil
+}
+
+type startupInfoEx struct {
+	syscall.StartupInfo
+	attr uintptr
 }
 
 func joinCommand(args []string) string {
@@ -200,43 +215,42 @@ func containsSpace(s string) bool {
 	return false
 }
 
-type startupInfoEx struct {
-	cb              uint32
-	_               uint32
-	lpReserved      uintptr
-	lpDesktop       uintptr
-	lpTitle         uintptr
-	dwX             uint32
-	dwY             uint32
-	dwXSize         uint32
-	dwYSize         uint32
-	dwXCountChars   uint32
-	dwYCountChars   uint32
-	dwFillAttribute uint32
-	dwFlags         uint32
-	wShowWindow     uint16
-	cbReserved2     uint16
-	lpReserved2     uintptr
-	hStdInput       syscall.Handle
-	hStdOutput      syscall.Handle
-	hStdError       syscall.Handle
-	lpAttributeList uintptr
-}
-
-func osFile(h syscall.Handle) *handleFile { return &handleFile{h: h} }
-
 type handleFile struct{ h syscall.Handle }
 
 func (f *handleFile) Read(p []byte) (int, error) {
+	if f == nil || f.h == 0 {
+		return 0, syscall.EINVAL
+	}
 	var n uint32
 	err := syscall.ReadFile(f.h, p, &n, nil)
-	return int(n), err
+	if err != nil && n == 0 {
+		return 0, err
+	}
+	return int(n), nil
 }
 
 func (f *handleFile) Write(p []byte) (int, error) {
+	if f == nil || f.h == 0 {
+		return 0, syscall.EINVAL
+	}
 	var n uint32
 	err := syscall.WriteFile(f.h, p, &n, nil)
 	return int(n), err
 }
 
-func (f *handleFile) Close() error { return syscall.CloseHandle(f.h) }
+func (f *handleFile) Close() error {
+	if f == nil || f.h == 0 {
+		return nil
+	}
+	f.cancel()
+	h := f.h
+	f.h = 0
+	return syscall.CloseHandle(h)
+}
+
+func (f *handleFile) cancel() {
+	if f == nil || f.h == 0 {
+		return
+	}
+	syscall.NewLazyDLL("kernel32.dll").NewProc("CancelIoEx").Call(uintptr(f.h), 0)
+}

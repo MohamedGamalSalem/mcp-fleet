@@ -89,17 +89,27 @@ func (s *Sessions) Start(spec protocol.SessionStart, cwd string, env []string, o
 }
 
 func (s *Sessions) pump(sess *session, onEvent func(protocol.SessionEvent)) {
-	tmp := make([]byte, 4096)
-	for {
-		n, err := sess.con.Read(tmp)
-		if n > 0 {
-			sess.buf.append(tmp[:n])
+	readDone := make(chan struct{})
+	go func() {
+		tmp := make([]byte, 4096)
+		for {
+			n, err := sess.con.Read(tmp)
+			if n > 0 {
+				sess.buf.append(tmp[:n])
+			}
+			if err != nil {
+				break
+			}
 		}
-		if err != nil {
-			break
-		}
-	}
+		close(readDone)
+	}()
 	waitErr := sess.con.Wait()
+	// Closing the terminal unblocks the reader if the host kept the pipe open.
+	_ = sess.con.Close()
+	select {
+	case <-readDone:
+	case <-time.After(time.Second):
+	}
 	status := "exited"
 	var code *int
 	errMsg := ""

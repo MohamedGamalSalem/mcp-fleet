@@ -2,7 +2,10 @@
 // Unix uses the kernel pty. Windows uses a ConPTY.
 package pty
 
-import "io"
+import (
+	"io"
+	"sync"
+)
 
 // Console is one running terminal process.
 // Read returns output. Write sends input.
@@ -11,6 +14,7 @@ type Console struct {
 	w    io.WriteCloser
 	wait func() error
 	kill func()
+	once sync.Once
 }
 
 // Read reads terminal output.
@@ -49,16 +53,18 @@ func (c *Console) Close() error {
 	if c == nil {
 		return nil
 	}
-	c.Kill()
 	var err error
-	if c.w != nil && (c.r == nil || differentCloser(c.r, c.w)) {
-		err = c.w.Close()
-	}
-	if c.r != nil {
-		if e := c.r.Close(); err == nil {
-			err = e
+	c.once.Do(func() {
+		c.Kill()
+		if c.w != nil && (c.r == nil || differentCloser(c.r, c.w)) {
+			err = c.w.Close()
 		}
-	}
+		if c.r != nil {
+			if e := c.r.Close(); err == nil {
+				err = e
+			}
+		}
+	})
 	return err
 }
 
