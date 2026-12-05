@@ -180,11 +180,27 @@ func main() {
 }
 
 func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Values) (url.Values, error) {
+	var last error
+	for attempt := 0; attempt < 2; attempt++ {
+		query, err := approveOnce(authURL, approval, machine, codeCh)
+		if err == nil {
+			return query, nil
+		}
+		last = err
+		if !strings.Contains(err.Error(), "websocket url timeout") {
+			return nil, err
+		}
+	}
+	return nil, last
+}
+
+func approveOnce(authURL, approval, machine string, codeCh <-chan url.Values) (url.Values, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
 		chromedp.Flag("ignore-certificate-errors", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
+		chromedp.WSURLReadTimeout(45*time.Second),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
