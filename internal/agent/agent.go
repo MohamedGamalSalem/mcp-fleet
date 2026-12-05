@@ -67,14 +67,20 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if !cfg.DisableDefaultDenylist {
 		pol = pol.WithDefaults()
 	}
+	jobs := NewJobs()
+	if cfg.KeepAwakeEnabled() {
+		jobs.awake.w = platformWaker()
+		jobs.awake.note = func(msg string) { log.Info(msg) }
+	}
 	a := &Agent{
 		Config: cfg,
 		Log:    log,
 		exec: &Executor{
 			Policy:          pol,
 			RequireApproval: cfg.RequireApproval,
-			Jobs:            NewJobs(),
+			Jobs:            jobs,
 			Sessions:        NewSessions(),
+			Awake:           jobs.awake,
 		},
 		ready: make(chan struct{}),
 	}
