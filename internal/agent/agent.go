@@ -67,7 +67,12 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if !cfg.DisableDefaultDenylist {
 		pol = pol.WithDefaults()
 	}
+	dock, err := cfg.docker(roots)
+	if err != nil {
+		return nil, err
+	}
 	jobs := NewJobs()
+	jobs.Docker = dock
 	if cfg.KeepAwakeEnabled() {
 		jobs.awake.w = platformWaker()
 		jobs.awake.note = func(msg string) { log.Info(msg) }
@@ -81,6 +86,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 			Jobs:            jobs,
 			Sessions:        NewSessions(),
 			Awake:           jobs.awake,
+			Docker:          dock,
 		},
 		ready: make(chan struct{}),
 	}
@@ -327,7 +333,7 @@ func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Messa
 		if err != nil {
 			return result(protocol.TypeJobStartResult, protocol.Ack{Error: err.Error()})
 		}
-		env, err := mergeEnv(spec.Env)
+		env, err := a.exec.commandEnv(spec.Env)
 		if err != nil {
 			return result(protocol.TypeJobStartResult, protocol.Ack{Error: err.Error()})
 		}

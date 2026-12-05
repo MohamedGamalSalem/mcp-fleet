@@ -1,10 +1,10 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), and the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`). The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), and the optional Docker sandbox for `run_command` and `start_job`. The items below are not.
 
 ## Next
 
-- **Optional Docker sandbox for `run_command`.** The shell runs in a container instead of as the agent user, for operators who want that boundary.
+- **Optional mTLS or an IP allow-list** on the relay listener.
 
 ## Later in v0.2
 
@@ -17,7 +17,6 @@ OAuth 2.1 for MCP clients, including per-machine capability grants and optional 
 - **Tray / menu-bar app and a checksum-verified one-line installer.**
 - **Telegram and Slack chat bridge.** A chat client as another front end on the same relay.
 - **GitHub ephemeral runners as a device type.** A machine that exists for one job and then goes away.
-- **Optional mTLS or an IP allow-list** on the relay listener.
 - **Web dashboard.** Connected machines, token revocation, and job metadata. Job logs stay on the agent.
 
 ## Later
