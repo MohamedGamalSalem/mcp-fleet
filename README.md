@@ -1,5 +1,5 @@
-![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo.svg#gh-light-mode-only)
-![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo-dark.svg#gh-dark-mode-only)
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo.png#gh-light-mode-only)
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo-dark.png#gh-dark-mode-only)
 
 One MCP URL for every computer you own. The relay stays up; each machine dials out.
 
