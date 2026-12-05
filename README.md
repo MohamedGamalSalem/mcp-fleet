@@ -1,7 +1,5 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img src="assets/logo.svg" alt="mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server" width="520">
-</picture>
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo.svg#gh-light-mode-only)
+![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo-dark.svg#gh-dark-mode-only)
 
 One MCP URL for every computer you own. The relay stays up; each machine dials out.
 
