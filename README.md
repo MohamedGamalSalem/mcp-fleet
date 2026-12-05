@@ -196,7 +196,7 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval` |
+| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`) |
 | `run` | `--config`, `--approval` |
 | `print-service` | `systemd` or `launchd`, optional `--config` |
 
@@ -216,6 +216,8 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
 ```
 
 `denylist` entries are extra `filepath.Match` patterns on each path component. The default denylist is always applied unless `disable_default_denylist` is true: `.ssh`, `.gnupg`, `.aws`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`.
+
+`docker_sandbox` runs `run_command` and `start_job` in a container instead of as a host shell. File tools stay on the host. The default image is `alpine:3.22` and the default network is `none`. The image must provide `sh`. The container mounts only the allowed roots, drops capabilities, uses a read-only root filesystem, and does not receive the agent process environment. Set `docker_network` to `bridge` when a command needs the network. This is supported on Linux and macOS, and the user who starts the agent must be able to run `docker`.
 
 With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, and the write side of `transfer_file` wait for a line `approve <id>` or `deny <id>` on stdin. Read-only tools are not gated. No approver means the action is denied.
 
@@ -251,7 +253,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
-- `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts.
+- `run_command` and `start_job` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. With `docker_sandbox`, those two tools run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.
 - Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
 - Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name.
 - A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.

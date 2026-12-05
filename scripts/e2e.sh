@@ -120,6 +120,16 @@ if [[ "$REV" != "401" ]]; then
   exit 1
 fi
 
+echo "== docker sandbox =="
+if docker info >/dev/null 2>&1; then
+  FLEET_DOCKER_SANDBOX=1 go test -count=1 -timeout 180s -run TestDockerSandboxLive ./internal/agent
+elif sudo docker info >/dev/null 2>&1; then
+  sudo -E env PATH="$PATH" HOME="$HOME" FLEET_DOCKER_SANDBOX=1 go test -count=1 -timeout 180s -run TestDockerSandboxLive ./internal/agent
+else
+  echo "docker is required for the sandbox check" >&2
+  exit 1
+fi
+
 echo "== mcp-remote =="
 if command -v npx >/dev/null; then
   TMP=$(mktemp -d)

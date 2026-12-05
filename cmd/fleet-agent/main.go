@@ -50,13 +50,14 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH]
+  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME]
   fleet-agent run [--config PATH] [--approval]
   fleet-agent print-service systemd|launchd [--config PATH]
 
 --root is an allow-list. File tools and command working directories must stay
 inside one of those directories. run_command is still a shell running as the
-user who started the agent. See the README security section.
+user who started the agent, unless --docker-sandbox is set. See the README
+security section.
 
 Service install is not automatic. print-service writes a unit you can install.
 `, version.Version)
@@ -87,6 +88,9 @@ func enroll(args []string) error {
 	var roots stringList
 	fs.Var(&roots, "root", "allowed root directory (repeatable)")
 	approval := fs.Bool("approval", false, "require approval for mutating tools and commands")
+	dockerSandbox := fs.Bool("docker-sandbox", false, "run shell commands in a container")
+	dockerImage := fs.String("docker-image", "", "container image (default alpine:3.22)")
+	dockerNetwork := fs.String("docker-network", "", "docker network (default none)")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -110,6 +114,9 @@ func enroll(args []string) error {
 		Credential:      cred,
 		AllowedRoots:    []string(roots),
 		RequireApproval: *approval,
+		DockerSandbox:   *dockerSandbox,
+		DockerImage:     *dockerImage,
+		DockerNetwork:   *dockerNetwork,
 	}
 	if err := agent.SaveConfig(path, cfg); err != nil {
 		return err
@@ -149,6 +156,17 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Info("agent starting", "name", cfg.Name, "relay", cfg.RelayURL, "roots", cfg.AllowedRoots)
+	if cfg.DockerSandbox {
+		image := cfg.DockerImage
+		if image == "" {
+			image = "alpine:3.22"
+		}
+		network := cfg.DockerNetwork
+		if network == "" {
+			network = "none"
+		}
+		log.Info("docker sandbox", "image", image, "network", network)
+	}
 	return ag.Run(ctx)
 }
 
