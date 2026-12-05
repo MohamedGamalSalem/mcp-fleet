@@ -45,6 +45,19 @@ builds:
 
 archives:
   - id: archive
+    ids: [fleet-relay, fleet-agent]
+    files:
+      - "license*"
+      - "LICENSE*"
+      - "readme*"
+      - "README*"
+      - "changelog*"
+      - "CHANGELOG*"
+      # Bundle the native tray only where its build exists.
+      - src: "dist/fleet-tray_{{ .Target }}*/fleet-tray"
+        strip_parent: true
+        info:
+          mode: 0755
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
