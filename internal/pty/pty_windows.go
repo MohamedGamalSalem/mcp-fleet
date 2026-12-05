@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
 const (
 	extendedStartupInfoPresent = 0x00080000
 	createUnicodeEnvironment   = 0x00000400
+	detachedProcess            = 0x00000008
 	procThreadAttributePseudo  = 0x00020016
 	handleFlagInherit          = 0x00000001
 	lmemFixed                  = 0x0000
@@ -65,7 +67,9 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 		w: in,
 		wait: func() error {
 			_, err := syscall.WaitForSingleObject(proc, syscall.INFINITE)
-			// Closing the pseudoconsole flushes output and closes the read pipe.
+			// cmd.exe flushes the last write after the process handle is signaled.
+			// Closing the pseudoconsole before that drops the command's own output.
+			time.Sleep(300 * time.Millisecond)
 			closePseudoConsole(hpc)
 			syscall.CloseHandle(proc)
 			return err
@@ -159,7 +163,7 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		nil,
 		nil,
 		false,
-		extendedStartupInfoPresent|createUnicodeEnvironment,
+		extendedStartupInfoPresent|createUnicodeEnvironment|detachedProcess,
 		envBlock(cmd.Env),
 		dir,
 		&si.StartupInfo,
