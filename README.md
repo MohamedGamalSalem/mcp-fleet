@@ -205,6 +205,9 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `token list` | `--db` |
 | `token revoke` | `--name`, `--db` |
 | `enroll create` | `--name`, `--ttl` (default `15m`), `--db` |
+| `devices list` | `--db` |
+| `devices approve` | pairing code, `--db` |
+| `devices revoke` | `--name`, `--db` |
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
 | `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
@@ -221,7 +224,7 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
+| `enroll` | `--relay` (http or https base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
 | `run` | `--config`, `--approval`, `--no-keep-awake` |
 | `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
 | `service uninstall` | Removes that unit or task. |
@@ -284,6 +287,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
 - Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call.
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
+- `fleet-agent enroll` without `--code` prints a pairing code and waits up to 10 minutes. The agent generates the device token and sends only its SHA-256 hash. The owner approves the code with `fleet-relay devices approve` or at `/admin/pair` after `fleet-relay oauth code`. The code is single-use, expires in 10 minutes, and pairing attempts are rate-limited. `devices revoke` drops the live socket within a second. `enroll create` plus `--code` still works.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command`, `start_job`, and `start_session` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. A session is a terminal: output stays on the agent, and `session_read` pages it by byte offset. Windows sessions use a ConPTY. Unix sessions use a kernel pty. With `docker_sandbox`, `run_command` and `start_job` run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.

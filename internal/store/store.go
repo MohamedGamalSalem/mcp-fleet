@@ -144,8 +144,10 @@ func (s *Store) migrate() error {
 		if _, err := s.db.Exec(schemaV2 + auditTables + sessionTables); err != nil {
 			return err
 		}
-		_, err := s.db.Exec(`PRAGMA user_version = 4`)
-		return err
+		if _, err := s.db.Exec(`PRAGMA user_version = 4`); err != nil {
+			return err
+		}
+		return s.migrateV4ToV5()
 	case 1:
 		if err := s.migrateV1ToV2(); err != nil {
 			return err
@@ -153,15 +155,26 @@ func (s *Store) migrate() error {
 		if err := s.migrateV2ToV3(); err != nil {
 			return err
 		}
-		return s.migrateV3ToV4()
+		if err := s.migrateV3ToV4(); err != nil {
+			return err
+		}
+		return s.migrateV4ToV5()
 	case 2:
 		if err := s.migrateV2ToV3(); err != nil {
 			return err
 		}
-		return s.migrateV3ToV4()
+		if err := s.migrateV3ToV4(); err != nil {
+			return err
+		}
+		return s.migrateV4ToV5()
 	case 3:
-		return s.migrateV3ToV4()
+		if err := s.migrateV3ToV4(); err != nil {
+			return err
+		}
+		return s.migrateV4ToV5()
 	case 4:
+		return s.migrateV4ToV5()
+	case 5:
 		return nil
 	default:
 		return fmt.Errorf("unsupported database version %d", v)
@@ -199,6 +212,37 @@ func (s *Store) migrateV3ToV4() error {
 	}
 	_, err := s.db.Exec(`PRAGMA user_version = 4`)
 	return err
+}
+
+func (s *Store) migrateV4ToV5() error {
+	stmts := []string{
+		`CREATE TABLE pairing_codes (
+		  id TEXT PRIMARY KEY,
+		  code_hash BLOB NOT NULL UNIQUE,
+		  machine_name TEXT NOT NULL,
+		  credential_hash BLOB NOT NULL,
+		  hostname TEXT NOT NULL DEFAULT '',
+		  os TEXT NOT NULL DEFAULT '',
+		  arch TEXT NOT NULL DEFAULT '',
+		  created_at INTEGER NOT NULL,
+		  expires_at INTEGER NOT NULL,
+		  approved_at INTEGER
+		)`,
+		`CREATE TABLE admin_sessions (
+		  id TEXT PRIMARY KEY,
+		  token_hash BLOB NOT NULL UNIQUE,
+		  csrf TEXT NOT NULL,
+		  created_at INTEGER NOT NULL,
+		  expires_at INTEGER NOT NULL
+		)`,
+		`PRAGMA user_version = 5`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func nowMS() int64 { return time.Now().UnixMilli() }

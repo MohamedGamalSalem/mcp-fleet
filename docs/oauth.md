@@ -59,6 +59,10 @@ The commands are in the README section [Connect any MCP client](../README.md#con
 
 Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page, and on the operator account that can read the relay database. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls; see the README security section.
 
+## Device pairing
+
+`fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or by signing in at `/admin/pair` with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked; the running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
+
 ## Out of this cut
 
 - More than one human account.
