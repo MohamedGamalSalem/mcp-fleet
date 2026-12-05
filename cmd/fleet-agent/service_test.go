@@ -148,3 +148,30 @@ func decodeUTF16(b []byte) string {
 	}
 	return string(utf16.Decode(u))
 }
+
+func TestControlService(t *testing.T) {
+	var got []string
+	run := func(name string, args ...string) (string, error) {
+		got = append(got, name+" "+strings.Join(args, " "))
+		return "", nil
+	}
+	if err := controlService("systemd", "restart", 0, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := controlService("launchd", "stop", 7, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := controlService("task", "start", 0, run); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{
+		"systemctl --user restart mcp-fleet-agent.service",
+		"launchctl bootout gui/7/com.mcp-fleet.agent",
+		"schtasks /Run /TN mcp-fleet-agent",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("missing %s in %s", want, joined)
+		}
+	}
+}

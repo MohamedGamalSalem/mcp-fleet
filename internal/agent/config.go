@@ -27,6 +27,9 @@ type Config struct {
 	DockerNetwork string `json:"docker_network,omitempty"`
 	// KeepAwake nil means on. Set false to let the machine sleep during jobs.
 	KeepAwake *bool `json:"keep_awake,omitempty"`
+	// StatusPath is where the process writes connection status for the tray.
+	// It is not stored in the config file.
+	StatusPath string `json:"-"`
 }
 
 func (c Config) docker(roots []string) (*Docker, error) {

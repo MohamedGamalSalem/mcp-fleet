@@ -16,6 +16,7 @@ Live run of this branch on Linux amd64 with Go 1.25, Docker, and Caddy 2.10.2. T
 | Audit log | Pass. `fleet-relay audit list` recorded `run_command` and `write_file`, included the policy denial, and did not contain the file body or the bearer token. |
 | Keep-awake | Pass. The laptop agent log contained a `keep-awake` line while commands and jobs ran. |
 | Service unit text | Pass. `print-service systemd` has `Restart=on-failure`, `print-service launchd` has `SuccessfulExit`, and `print-service task` has `LogonTrigger` and `RestartOnFailure`. The live script does not load the user unit. |
+| Tray status | Pass. `fleet-tray status` printed `connected`, `laptop`, and the relay URL from the live agent's status file. |
 | Tool catalog | Pass. `search_tools` with `git diff` returned `git_diff`. `fleet-relay catalog hide` and `catalog alias` wrote `catalog.json` mode `0600`, and `catalog list` showed `git_diff` hidden and `sh` as an alias of `run_command`. |
 | Docker sandbox | Pass. `TestDockerSandboxLive` ran `cat` inside `alpine:3.22`, read a file in the allowed root, did not read a file outside it, and had no `eth0`. A `start_job` echo completed in the same container. |
 | Listener controls | Pass. `--allow 203.0.113.0/24` returned 403 to 127.0.0.1, including when `X-Forwarded-For` named an allowed address. `--allow 127.0.0.1` accepted `list_machines`. `--client-ca` rejected enrollment and an agent run with no client certificate. An agent enrolled with `--tls-cert` and `--tls-key` connected and `run_command` printed `fleet-mtls-marker`. |
