@@ -6,14 +6,13 @@ import (
 	"fmt"
 	"os/exec"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
 const (
 	extendedStartupInfoPresent = 0x00080000
 	createUnicodeEnvironment   = 0x00000400
-	detachedProcess            = 0x00000008
+	startfUseStdHandles        = 0x00000100
 	procThreadAttributePseudo  = 0x00020016
 	handleFlagInherit          = 0x00000001
 	lmemFixed                  = 0x0000
@@ -67,9 +66,6 @@ func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
 		w: in,
 		wait: func() error {
 			_, err := syscall.WaitForSingleObject(proc, syscall.INFINITE)
-			// cmd.exe flushes the last write after the process handle is signaled.
-			// Closing the pseudoconsole before that drops the command's own output.
-			time.Sleep(300 * time.Millisecond)
 			closePseudoConsole(hpc)
 			syscall.CloseHandle(proc)
 			return err
@@ -154,8 +150,13 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		}
 	}
 	si := startupInfoEx{}
-	si.Cb = uint32(unsafe.Sizeof(syscall.StartupInfo{}) + unsafe.Sizeof(uintptr(0)))
+	si.Cb = uint32(unsafe.Sizeof(si))
 	si.attr = alloc
+	// Without this, cmd.exe keeps the parent's stdout and echo never reaches the pseudoconsole.
+	si.Flags = startfUseStdHandles
+	si.StdInput = 0
+	si.StdOutput = 0
+	si.StdErr = 0
 	var pi syscall.ProcessInformation
 	err = syscall.CreateProcess(
 		nil,
@@ -163,7 +164,7 @@ func createWithConsole(cmd *exec.Cmd, hpc syscall.Handle) (syscall.Handle, error
 		nil,
 		nil,
 		false,
-		extendedStartupInfoPresent|createUnicodeEnvironment|detachedProcess,
+		extendedStartupInfoPresent|createUnicodeEnvironment,
 		envBlock(cmd.Env),
 		dir,
 		&si.StartupInfo,
