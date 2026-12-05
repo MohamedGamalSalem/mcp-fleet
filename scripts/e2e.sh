@@ -111,6 +111,25 @@ if ! grep -q 'keep-awake' "$LOG/laptop.log"; then
   exit 1
 fi
 
+echo "== admin dashboard =="
+# The tool test stops both agents. Bring them back so the dashboard can
+# show a live machine and a paused tool call.
+"${TMUX[@]}" kill-session -t e2e-laptop >/dev/null 2>&1 || true
+"${TMUX[@]}" kill-session -t e2e-work >/dev/null 2>&1 || true
+"${TMUX[@]}" new-session -d -s e2e-laptop -- bash -c "exec $AGENT run --config $RUN/cfg/laptop.json > $LOG/laptop-admin.log 2>&1"
+"${TMUX[@]}" new-session -d -s e2e-work -- bash -c "exec $AGENT run --config $RUN/cfg/work.json > $LOG/work-admin.log 2>&1"
+sleep 0.8
+$RELAY enroll create --name spare --db "$DB" > "$LOG/enroll-spare.txt"
+CODE_S=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-spare.txt")
+$AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_S" --name spare --root "$RUN/laptop" --config "$RUN/cfg/spare.json"
+$RELAY oauth code --db "$DB" > "$LOG/admin-code.txt"
+ADMIN_CODE=$(sed -n 's/^approval code: //p' "$LOG/admin-code.txt")
+FLEET_E2E_URL=http://127.0.0.1:8787 \
+FLEET_E2E_TOKEN="$TOKEN_BOTH" \
+FLEET_E2E_ADMIN_CODE="$ADMIN_CODE" \
+FLEET_E2E_WORK="$RUN/work" \
+  go test -tags e2e -count=1 -timeout 120s -run TestAdminDashboard ./internal/e2e
+
 echo "== tool catalog =="
 CAT=$RUN/catalog.json
 $RELAY catalog hide --name git_diff --file "$CAT" >/dev/null

@@ -1,7 +1,8 @@
 package store
 
 // schemaV2 is the v0.2 table set. A new file is schemaV2 plus the audit
-// table, at user_version 3. user_version 1 is the v0.1 schema.
+// table, sessions, machine admin columns, and admin sessions, at
+// user_version 5. user_version 1 is the v0.1 schema.
 const schemaV2 = `
 CREATE TABLE machines (
   id TEXT PRIMARY KEY,

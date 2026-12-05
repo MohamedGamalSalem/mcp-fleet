@@ -59,6 +59,10 @@ The commands are in the README section [Connect any MCP client](../README.md#con
 
 Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page, and on the operator account that can read the relay database. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls; see the README security section.
 
+## Dashboard
+
+`/admin` is the operator dashboard. It is served by `fleet-relay` from files embedded in the binary. Sign-in uses a one-time code from `fleet-relay oauth code`, the same code the MCP approval page accepts. The code is stored as a SHA-256 hash and works once. A successful sign-in sets an `HttpOnly` `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` when the relay origin is `https`. Each later POST carries the CSRF token from the page and must come from that origin. The dashboard lists devices, OAuth clients, grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay.
+
 ## Out of this cut
 
 - More than one human account.

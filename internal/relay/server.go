@@ -100,6 +100,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/token", s.handleToken)
 	mux.HandleFunc("/register", s.handleRegister)
 	mux.HandleFunc("/revoke", s.handleRevoke)
+	mux.HandleFunc("/admin", s.handleAdmin)
+	mux.HandleFunc("/admin/", s.handleAdmin)
 	return s.allowSources(mux)
 }
 
@@ -249,7 +251,7 @@ func (s *Server) onAgentRequest(name string, sess *peer.Session, held *bool, msg
 			})}
 		}
 		*held = true
-		if err := s.Store.UpdateMachineInfo(name, hello.Hostname, hello.OS, hello.Arch); err != nil {
+		if err := s.Store.UpdateMachineInfo(name, hello.Hostname, hello.OS, hello.Arch, hello.Version); err != nil {
 			s.Log.Warn("update machine info", "machine", name, "error", err)
 		}
 		return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
@@ -399,6 +401,9 @@ func (s *Server) ensureActive(name string) error {
 	if m.RevokedAt != nil {
 		s.Hub.Close(name)
 		return fmt.Errorf("machine %q is revoked", name)
+	}
+	if m.PausedAt != nil {
+		return fmt.Errorf("machine %q is paused", name)
 	}
 	return nil
 }

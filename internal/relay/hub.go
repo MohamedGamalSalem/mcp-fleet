@@ -42,13 +42,39 @@ func (h *Hub) Add(name string, c Caller) bool {
 	return true
 }
 
-// Remove drops c if it is still the connection for name.
+// Remove drops c if it is still a registered connection.
+// name is the name used at connect time. A rename moves that socket, so
+// Remove also matches the caller itself.
 func (h *Hub) Remove(name string, c Caller) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.conns[name] == c {
 		delete(h.conns, name)
+		return
 	}
+	for k, cur := range h.conns {
+		if cur == c {
+			delete(h.conns, k)
+			return
+		}
+	}
+}
+
+// Rename moves the live socket from oldName to newName.
+// It does nothing when oldName is offline or newName is already connected.
+func (h *Hub) Rename(oldName, newName string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c, ok := h.conns[oldName]
+	if !ok || oldName == newName {
+		return false
+	}
+	if _, exists := h.conns[newName]; exists {
+		return false
+	}
+	delete(h.conns, oldName)
+	h.conns[newName] = c
+	return true
 }
 
 // Close drops and closes the connection for name.
