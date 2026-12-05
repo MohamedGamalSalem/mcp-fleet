@@ -3,9 +3,9 @@
 
 One MCP URL for every computer you own. The relay stays up; each machine dials out.
 
-[![CI](https://github.com/MohamedGamalSalem/mcp-fleet/actions/workflows/ci.yml/badge.svg)](https://github.com/MohamedGamalSalem/mcp-fleet/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Go 1.25](https://img.shields.io/badge/go-1.25-00ADD8.svg)](go.mod)
+[CI](https://github.com/MohamedGamalSalem/mcp-fleet/actions/workflows/ci.yml)
+[MIT License](LICENSE)
+[Go 1.25](go.mod)
 
 ## What it is
 
@@ -205,6 +205,9 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `token list` | `--db` |
 | `token revoke` | `--name`, `--db` |
 | `enroll create` | `--name`, `--ttl` (default `15m`), `--db` |
+| `devices list` | `--db` |
+| `devices approve` | pairing code, `--db` |
+| `devices revoke` | `--name`, `--db` |
 | `machine list` | `--db` |
 | `machine revoke` | `--name`, `--db` |
 | `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
@@ -213,7 +216,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
 | `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`; unalias takes `--as`; both take `--file` and `--db` |
 
-HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
+HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /admin` (operator dashboard; sign in with `fleet-relay oauth code`), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
 
 A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every current and future machine. A revoked token name can be created again.
 
@@ -221,7 +224,7 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
+| `enroll` | `--relay` (http or https base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
 | `run` | `--config`, `--approval`, `--no-keep-awake` |
 | `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
 | `service start` / `stop` / `restart` | `--config`. Controls the unit `service install` wrote. |
@@ -286,8 +289,10 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
 - A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
 - On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
-- Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call.
+- Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call. Revoking it from `/admin` closes the live socket immediately. A paused machine stays connected and rejects tool calls until it is resumed.
+- `/admin` is the operator dashboard: devices (online, last seen, OS, arch, version, rename, pause, revoke), OAuth clients and grants, and the audit log. Sign in with `fleet-relay oauth code`. The session cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` on an `https` origin. Posts require the page's CSRF token. Styles and pages are embedded in the relay binary. `/admin` uses the same `--allow` list and client-certificate requirement as the other routes.
 - Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
+- `fleet-agent enroll` without `--code` prints a pairing code and waits up to 10 minutes. The agent generates the device token and sends only its SHA-256 hash. The owner approves the code with `fleet-relay devices approve` or at `/admin/pair` after `fleet-relay oauth code`. The code is single-use, expires in 10 minutes, and pairing attempts are rate-limited. `devices revoke` drops the live socket within a second. `enroll create` plus `--code` still works.
 - `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command`, `start_job`, and `start_session` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. A session is a terminal: output stays on the agent, and `session_read` pages it by byte offset. Windows sessions use a ConPTY. Unix sessions use a kernel pty. With `docker_sandbox`, `run_command` and `start_job` run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.
@@ -297,7 +302,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a web dashboard, and the items queued after OAuth.
+[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a tray app, and the items queued after OAuth.
 
 ## Contributing
 

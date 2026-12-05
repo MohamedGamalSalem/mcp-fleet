@@ -15,13 +15,13 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 ## Commands
 
 - `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db` (`--allow CIDR`, `--client-ca file` with `--tls-cert`)
-- `fleet-relay oauth code` then the client adds `https://<host>/mcp`
+- `fleet-relay oauth code` then the client adds `https://<host>/mcp`, or open `https://<host>/admin` and type that code
 - `fleet-relay token create --name NAME --machines a,b` for a static bearer token
 - `fleet-relay oauth client list` and `fleet-relay oauth grant revoke --id ID`
 - `fleet-relay audit list --db ./data/fleet.db` (redacted tool-call log)
 - `fleet-relay catalog list` and `fleet-relay catalog hide --name TOOL` / `catalog alias --name TOOL --as ALIAS` (restart serve to apply; clients call `search_tools`)
 - `fleet-relay enroll create --name MACHINE`
-- `fleet-agent enroll --relay URL --code CODE --name NAME --root DIR` (`--docker-sandbox` runs shell commands in a container; `--tls-cert` and `--tls-key` present a client certificate)
+- `fleet-agent enroll --relay URL --name NAME --root DIR` (`--code` uses a pre-shared enrollment code; without it, approve the printed code with `fleet-relay devices approve`; `--docker-sandbox` and `--tls-cert`/`--tls-key` still apply)
 - `curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh` (checks `checksums.txt` before install)
 - `fleet-agent run` (`--no-keep-awake` leaves sleep enabled)
 - `fleet-agent service install|uninstall|start|stop|restart|status` (systemd user unit, launchd agent, or Windows logon task)

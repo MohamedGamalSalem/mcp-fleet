@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/agent"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/version"
@@ -58,7 +59,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --code CODE --name NAME --root DIR [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
+  fleet-agent enroll --relay URL --name NAME --root DIR [--code CODE] [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
   fleet-agent run [--config PATH] [--approval] [--no-keep-awake]
   fleet-agent service install|uninstall|start|stop|restart|status [--config PATH]
   fleet-agent print-service systemd|launchd|task [--config PATH]
@@ -71,6 +72,7 @@ security section.
 service install writes a user unit and loads it. It starts at login and
 restarts after a crash. print-service only writes the unit text.
 --no-keep-awake lets the machine sleep while a job or command runs.
+Without --code, enroll prints a one-time pairing code and waits for approval.
 `, version.Version)
 }
 
@@ -110,8 +112,8 @@ func enroll(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *relay == "" || *code == "" || *name == "" || len(roots) == 0 {
-		return fmt.Errorf("--relay, --code, --name, and at least one --root are required")
+	if *relay == "" || *name == "" || len(roots) == 0 {
+		return fmt.Errorf("--relay, --name, and at least one --root are required")
 	}
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return fmt.Errorf("--tls-cert and --tls-key must be set together")
@@ -125,9 +127,26 @@ func enroll(args []string) error {
 	if err != nil {
 		return err
 	}
-	id, cred, err := agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
-	if err != nil {
-		return err
+	var id, cred string
+	if *code == "" {
+		var pairCode string
+		pairCode, cred, err = agent.BeginPair(ctx, *relay, *name, httpClient)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("pairing code: %s\n", pairCode)
+		fmt.Println("waiting for approval")
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		id, err = agent.WaitPair(waitCtx, *relay, pairCode, httpClient)
+		if err != nil {
+			return err
+		}
+	} else {
+		id, cred, err = agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
+		if err != nil {
+			return err
+		}
 	}
 	cfg := agent.Config{
 		RelayURL:        *relay,
