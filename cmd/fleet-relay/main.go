@@ -55,6 +55,11 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
+	case "catalog":
+		if err := catalogCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-version":
 		fmt.Println(version.Version)
 	case "help", "-h", "--help":
@@ -69,7 +74,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
-  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--public-url https://host] [--tls-cert file] [--tls-key file]
+  fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--catalog data/catalog.json] [--public-url https://host] [--tls-cert file] [--tls-key file]
   fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]
   fleet-relay token list
   fleet-relay token revoke --name NAME
@@ -82,6 +87,12 @@ Usage:
   fleet-relay oauth grant list
   fleet-relay oauth grant revoke --id TOKEN_ID
   fleet-relay audit list [--limit 50] [--tool NAME] [--machine NAME]
+  fleet-relay catalog list [--file data/catalog.json]
+  fleet-relay catalog search --query TEXT [--file data/catalog.json]
+  fleet-relay catalog hide --name TOOL [--file data/catalog.json]
+  fleet-relay catalog show --name TOOL [--file data/catalog.json]
+  fleet-relay catalog alias --name TOOL --as ALIAS [--file data/catalog.json]
+  fleet-relay catalog unalias --as ALIAS [--file data/catalog.json]
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)
@@ -89,6 +100,10 @@ Environment:
 The relay stores token hashes, machine credentials hashes, job metadata, and a
 redacted audit log of tool calls. It does not store file contents, command
 output, or raw tokens.
+
+catalog.json next to the database hides tools and adds aliases. Restart serve
+after changing it. search_tools is what a client calls. catalog search also
+lists hidden tools. An alias is audited under the catalog tool it calls.
 `, version.Version)
 }
 
@@ -113,6 +128,7 @@ func serve(args []string) error {
 	cert := fs.String("tls-cert", "", "TLS certificate file")
 	key := fs.String("tls-key", "", "TLS private key file")
 	publicURL := fs.String("public-url", "", "origin clients use, such as https://fleet.example.com")
+	catalogPath := fs.String("catalog", "", "tool catalog file; default is catalog.json next to the database")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -125,8 +141,22 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	catPath := *catalogPath
+	if catPath == "" {
+		catPath = relay.DefaultCatalogPath(*dbPath)
+	}
+	catalogFile, err := relay.LoadCatalogFile(catPath)
+	if err != nil {
+		return err
+	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	srv := relay.New(st, log)
+	srv, err := relay.NewWithCatalog(st, log, catalogFile)
+	if err != nil {
+		return err
+	}
+	if catalogFile.Active() {
+		log.Info("tool catalog", "path", catPath, "hidden", len(catalogFile.Hide), "aliases", len(catalogFile.Alias))
+	}
 	srv.PublicURL = strings.TrimRight(*publicURL, "/")
 	httpSrv := &http.Server{
 		Addr:              *listen,

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -180,17 +181,47 @@ func main() {
 }
 
 func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Values) (url.Values, error) {
+	var last error
+	for attempt := 1; attempt <= 2; attempt++ {
+		query, err := approveOnce(authURL, approval, machine, codeCh)
+		if err == nil {
+			return query, nil
+		}
+		last = err
+		if attempt == 1 && strings.Contains(err.Error(), "websocket url timeout") {
+			fmt.Fprintf(os.Stderr, "browser start attempt %d: %v\n", attempt, err)
+			continue
+		}
+		return nil, err
+	}
+	return nil, last
+}
+
+func approveOnce(authURL, approval, machine string, codeCh <-chan url.Values) (query url.Values, err error) {
+	var chromeLog bytes.Buffer
+	defer func() {
+		if err != nil && chromeLog.Len() > 0 {
+			text := chromeLog.String()
+			if len(text) > 2000 {
+				text = text[len(text)-2000:]
+			}
+			err = fmt.Errorf("%w\n%s", err, text)
+		}
+	}()
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
+		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("ignore-certificate-errors", true),
 		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
+		chromedp.WSURLReadTimeout(45*time.Second),
+		chromedp.CombinedOutput(&chromeLog),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
 	ctx, cancel := chromedp.NewContext(allocCtx)
 	defer cancel()
-	ctx, cancel = context.WithTimeout(ctx, 45*time.Second)
+	ctx, cancel = context.WithTimeout(ctx, 70*time.Second)
 	defer cancel()
 	var html string
 	keep := machine + ":read"
@@ -236,7 +267,7 @@ func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Value
 			}
 			return nil, fmt.Errorf("callback did not arrive")
 		}
-	case <-time.After(40 * time.Second):
+	case <-time.After(65 * time.Second):
 		return nil, fmt.Errorf("callback did not arrive")
 	}
 }

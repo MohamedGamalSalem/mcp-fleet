@@ -36,6 +36,10 @@ func TestLiveToolsAndOAuth(t *testing.T) {
 	s := connect(t, ctx, base, both)
 	defer s.Close()
 
+	found := call(t, ctx, s, "search_tools", map[string]any{"query": "git diff"})
+	if !strings.Contains(found, `"name": "git_diff"`) || strings.Contains(found, `"name": "run_command"`) {
+		t.Fatalf("search_tools %s", found)
+	}
 	text := call(t, ctx, s, "list_machines", map[string]any{})
 	if !strings.Contains(text, "laptop") || !strings.Contains(text, "workstation") || !strings.Contains(text, `"online": true`) {
 		t.Fatalf("list_machines %s", text)
@@ -143,6 +147,31 @@ func TestLiveToolsAndOAuth(t *testing.T) {
 	}
 	if _, err := callErr(ctx, s2, "start_job", map[string]any{"machine": "laptop", "command": "sudo id", "cwd": laptop}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
 		t.Fatalf("start_job sudo: %v", err)
+	}
+	sessionStarted := call(t, ctx, s2, "start_session", map[string]any{"machine": "laptop", "command": "cat", "cwd": laptop})
+	sessionID := between(t, sessionStarted, `"session_id": "`, `"`)
+	call(t, ctx, s2, "session_write", map[string]any{"session_id": sessionID, "data": "fleet-pty\n"})
+	var sessionOut string
+	sessionDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(sessionDeadline) {
+		sessionOut = call(t, ctx, s2, "session_read", map[string]any{"session_id": sessionID})
+		if strings.Contains(sessionOut, "fleet-pty") {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !strings.Contains(sessionOut, "fleet-pty") {
+		t.Fatalf("session %s", sessionOut)
+	}
+	listed := call(t, ctx, s2, "list_sessions", map[string]any{"machine": "laptop"})
+	if !strings.Contains(listed, sessionID) {
+		t.Fatalf("list_sessions %s", listed)
+	}
+	if killed := call(t, ctx, s2, "kill_session", map[string]any{"session_id": sessionID}); !strings.Contains(killed, sessionID) {
+		t.Fatalf("kill_session %s", killed)
+	}
+	if _, err := callErr(ctx, s2, "start_session", map[string]any{"machine": "laptop", "command": "sudo id", "cwd": laptop}); err == nil || !strings.Contains(err.Error(), "blocked by policy") {
+		t.Fatalf("start_session sudo: %v", err)
 	}
 
 	oauthFlow(t, base, approval)

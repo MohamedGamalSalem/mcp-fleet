@@ -1,11 +1,10 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, and the optional Docker sandbox for `run_command` and `start_job`. The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), and the optional Docker sandbox for `run_command` and `start_job`. The items below are not.
 
 ## Next
 
-- **Keep-awake and a user service.** While a job runs, stop the machine from sleeping (`caffeinate` / `IOPMAssertion` on macOS, `SetThreadExecutionState` on Windows, `systemd-inhibit` on Linux). `fleet-agent service install` writes and loads a launchd or systemd user unit that restarts after a crash.
-- **Interactive PTY sessions.** Tools to start a process, write stdin, read output, list sessions, and kill them. Windows uses ConPTY.
+- **Optional mTLS or an IP allow-list** on the relay listener.
 
 ## Later in v0.2
 
@@ -14,11 +13,10 @@ OAuth 2.1 for MCP clients, including per-machine capability grants and optional 
 - **Windows computer use.** The same class of tool on Windows, off by default.
 - **P2P / LAN file transfer.** `transfer_file` already takes a `mode`. Only `relay` is accepted. `p2p` will negotiate a direct path and keep the relay on the signaling path.
 - **Fan-out.** One prompt's tool calls applied to several machines, with a per-machine result.
-- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools. After that, a tool catalog the operator can search, hide, and alias.
+- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools, using the same hide and alias catalog.
 - **Tray / menu-bar app and a checksum-verified one-line installer.**
 - **Telegram and Slack chat bridge.** A chat client as another front end on the same relay.
 - **GitHub ephemeral runners as a device type.** A machine that exists for one job and then goes away.
-- **Optional mTLS or an IP allow-list** on the relay listener.
 - **Web dashboard.** Connected machines, token revocation, and job metadata. Job logs stay on the agent.
 
 ## Later

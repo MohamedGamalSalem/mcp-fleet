@@ -38,21 +38,36 @@ type Server struct {
 	mcp        *mcp.Server
 	limit      ipLimit
 	oauthLimit ipLimit
+	tools      CatalogPolicy
 }
 
 // New builds a relay server and its MCP tool surface.
 func New(st *store.Store, log *slog.Logger) *Server {
+	s, err := NewWithCatalog(st, log, CatalogFile{})
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
+// NewWithCatalog builds a relay whose clients see the catalog file's
+// hidden tools and aliases. An empty file shows every catalog tool.
+func NewWithCatalog(st *store.Store, log *slog.Logger, file CatalogFile) (*Server, error) {
+	policy, err := file.Policy()
+	if err != nil {
+		return nil, err
+	}
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{Store: st, Hub: NewHub(), Log: log}
+	s := &Server{Store: st, Hub: NewHub(), Log: log, tools: policy}
 	s.mcp = mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-fleet",
 		Version: version.Version,
 	}, nil)
 	s.registerTools()
 	s.mcp.AddReceivingMiddleware(s.auditMiddleware)
-	return s
+	return s, nil
 }
 
 // Handler is the public HTTP mux.
@@ -245,6 +260,18 @@ func (s *Server) onAgentNote(name string, msg protocol.Message) {
 		}
 	case protocol.TypeJobEvent:
 		s.recordJobEvent(name, msg)
+	case protocol.TypeSessionEvent:
+		s.recordSessionEvent(msg)
+	}
+}
+
+func (s *Server) recordSessionEvent(msg protocol.Message) {
+	var ev protocol.SessionEvent
+	if err := protocol.Decode(msg.Payload, &ev); err != nil {
+		return
+	}
+	if err := s.Store.UpdateSession(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.Log.Warn("session event", "session", ev.ID, "error", err)
 	}
 }
 

@@ -29,7 +29,10 @@ type Executor struct {
 	RequireApproval bool
 	Approver        Approver
 	Jobs            *Jobs
+	Sessions        *Sessions
 	OnJob           func(protocol.JobEvent)
+	OnSession       func(protocol.SessionEvent)
+	Awake           *awake
 	// Docker is nil unless the operator turned the sandbox on.
 	Docker *Docker
 
@@ -182,6 +185,10 @@ func (e *Executor) runCommand(ctx context.Context, command, cwd string, timeoutS
 	}
 	ctx, cancel := context.WithTimeout(ctx, d)
 	defer cancel()
+	if e.Awake != nil {
+		e.Awake.enter()
+		defer e.Awake.leave()
+	}
 	return runShell(ctx, command, dir, merged, e.Docker)
 }
 

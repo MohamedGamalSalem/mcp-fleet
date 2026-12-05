@@ -121,3 +121,17 @@ CREATE TABLE audit_events (
 );
 CREATE INDEX idx_audit_created ON audit_events(created_at);
 `
+
+const sessionTables = `
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,
+  machine_name TEXT NOT NULL,
+  command TEXT NOT NULL,
+  status TEXT NOT NULL,
+  exit_code INTEGER,
+  error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+`
