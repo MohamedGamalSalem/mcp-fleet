@@ -19,6 +19,7 @@ type Jobs struct {
 	mu    sync.Mutex
 	all   map[string]*job
 	order []string
+	awake *awake
 }
 
 type job struct {
@@ -30,6 +31,7 @@ type job struct {
 	logs    *logBuf
 	cancel  context.CancelFunc
 	done    chan struct{}
+	awake   bool
 }
 
 type logBuf struct {
@@ -41,7 +43,7 @@ type logBuf struct {
 
 // NewJobs returns an empty job table.
 func NewJobs() *Jobs {
-	return &Jobs{all: map[string]*job{}}
+	return &Jobs{all: map[string]*job{}, awake: &awake{}}
 }
 
 // Start launches spec. cwd and env are already resolved by the caller.
@@ -101,6 +103,8 @@ func (j *Jobs) Start(spec protocol.JobStart, cwd string, env []string, onEvent f
 		j.finish(jb, "failed", nil, err.Error(), onEvent)
 		return err
 	}
+	jb.awake = true
+	j.awake.enter()
 	jb.logs.add("system", "started")
 	go func() {
 		defer cancel()
@@ -149,6 +153,13 @@ func (j *Jobs) finish(jb *job, status string, code *int, errMsg string, onEvent 
 		j.mu.Unlock()
 		return
 	}
+	held := jb.awake
+	jb.awake = false
+	j.mu.Unlock()
+	if held {
+		j.awake.leave()
+	}
+	j.mu.Lock()
 	jb.status = status
 	jb.exit = code
 	jb.errMsg = errMsg

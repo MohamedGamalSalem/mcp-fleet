@@ -197,8 +197,11 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 | Command | Flags |
 | --- | --- |
 | `enroll` | `--relay` (http or https base URL), `--code`, `--name`, `--root` (repeatable), `--config`, `--approval` |
-| `run` | `--config`, `--approval` |
-| `print-service` | `systemd` or `launchd`, optional `--config` |
+| `run` | `--config`, `--approval`, `--no-keep-awake` |
+| `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
+| `service uninstall` | Removes that unit or task. |
+| `service status` | Prints `installed`, `running`, and `enabled`. |
+| `print-service` | `systemd`, `launchd`, or `task`, optional `--config`. Prints the unit and does not install it. |
 
 Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`. One process reads one file. A second agent on the same account needs its own `--config`; `enroll` without `--config` overwrites this file.
 
@@ -211,7 +214,8 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
   "allowed_roots": ["/home/me/src"],
   "denylist": ["*.keystore"],
   "require_approval": false,
-  "disable_default_denylist": false
+  "disable_default_denylist": false,
+  "keep_awake": true
 }
 ```
 
@@ -219,7 +223,9 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
 
 With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, and the write side of `transfer_file` wait for a line `approve <id>` or `deny <id>` on stdin. Read-only tools are not gated. No approver means the action is denied.
 
-`print-service` writes a unit to stdout. It does not install it. Examples: [deploy/fleet-agent.service](deploy/fleet-agent.service), [deploy/com.mcp-fleet.agent.plist](deploy/com.mcp-fleet.agent.plist). There is no Windows service installer.
+`keep_awake` defaults to on when the field is omitted. `false`, or `fleet-agent run --no-keep-awake`, lets the machine sleep. While a `run_command` or `start_job` is in progress the agent holds one sleep lock for the whole set: `systemd-inhibit` on Linux, `caffeinate` (an IOPMAssertion) on macOS, and `SetThreadExecutionState` on Windows. The lock drops when the last one finishes. A missing tool is logged as `keep-awake unavailable` and the command still runs.
+
+`fleet-agent service install` writes a per-user unit and loads it. On Linux that is `~/.config/systemd/user/mcp-fleet-agent.service` via `systemctl --user enable --now`. It starts at login. A machine that boots without a login also needs `loginctl enable-linger $USER`. On macOS it is `~/Library/LaunchAgents/com.mcp-fleet.agent.plist`, loaded with `launchctl bootstrap`, which starts at login. On Windows it is a scheduled task named `mcp-fleet-agent` that runs at logon and restarts after a failure. The agent is not a Windows service program, so Task Scheduler is the login-start mechanism. All three restart after a crash and stay down after a clean exit. `service uninstall` removes the unit. `service status` prints whether it is installed, running, and enabled. `print-service` only prints the text. Examples: [deploy/fleet-agent.service](deploy/fleet-agent.service), [deploy/com.mcp-fleet.agent.plist](deploy/com.mcp-fleet.agent.plist).
 
 ### Limits
 
