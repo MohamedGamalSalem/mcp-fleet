@@ -4,7 +4,7 @@
 
 mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent`). The relay serves Streamable HTTP MCP at `/mcp`. Agents connect out over WebSocket. The relay stores machines, hashed credentials, and job metadata. It does not store file contents or command output.
 
-`v0.4.0` contains the core relay and agent. The target `v0.5.0` source includes the additions listed under target v0.5.0. Build from a source ZIP while hosted release downloads are unavailable.
+`v0.4.0` contains the core relay and agent. The target `v0.5.0` source includes the additions listed under target v0.5.0. Source and snapshot checks passed, but a downloadable `v0.5.0` release remains unpublished. Build from a source ZIP while hosted release downloads are unavailable. Unstamped source builds print fallback version `0.1.0`.
 
 ## Docs
 
@@ -14,7 +14,7 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 - [Changes since v0.4.0](README.md#changes-since-v040) covers target v0.5.0 dashboard health, static-token rows, and optional system reporting.
 - [MCP tools](README.md#mcp-tools) contains the generated table of tool names and arguments.
 - [OAuth](docs/oauth.md) documents one authorization server for every spec-compliant client.
-- [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) records local checks and pending Linux acceptance.
+- [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) records passing source, hosted CI, full Linux script, and unpublished snapshot checks. Hosted artifacts remain unpublished.
 - [Roadmap](ROADMAP.md) separates historical releases, target v0.5.0 source, and later work.
 - [AGENTS.md](AGENTS.md) describes the repository layout, test commands, end-to-end check, and how to add a tool.
 

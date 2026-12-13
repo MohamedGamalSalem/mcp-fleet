@@ -51,7 +51,7 @@ CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-agent" ./cmd/fleet-age
 export PATH="$HOME/mcp-fleet-demo/bin:$PATH"
 ```
 
-On Windows, build from PowerShell with the same source tree and Go version, write the executables to a folder you control, and add that folder to `PATH`. A plain source build reports the built-in development version. Release tooling supplies the tagged version.
+On Windows, build from PowerShell with the same source tree and Go version, write the executables to a folder you control, and add that folder to `PATH`. Unstamped source builds from `fleet-relay` and `fleet-agent` both print the fallback version `0.1.0`. A release archive supplies the immutable tagged version.
 
 Use the source build until an immutable `v0.5.0` release is published. Historical tags alone provide no downloadable binaries.
 
