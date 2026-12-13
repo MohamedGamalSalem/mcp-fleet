@@ -46,7 +46,16 @@ func TestAdminDashboard(t *testing.T) {
 		t.Fatalf("login status %d", res.StatusCode)
 	}
 	body := adminGET(t, client, base+"/admin")
-	for _, want := range []string{"laptop", "online", runtime.GOOS, runtime.GOARCH, "0.1.0", "spare", "offline"} {
+	wantOS := runtime.GOOS
+	switch wantOS {
+	case "darwin":
+		wantOS = "macOS"
+	case "linux":
+		wantOS = "Linux"
+	case "windows":
+		wantOS = "Windows"
+	}
+	for _, want := range []string{"laptop", "online", wantOS, runtime.GOARCH, "0.1.0", "spare", "offline"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("devices missing %q\n%s", want, body)
 		}

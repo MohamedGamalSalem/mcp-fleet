@@ -28,6 +28,29 @@ go.work.sum
 
 # env file
 .env
+.env.*
+!.env.example
+
+# local agent state and credentials
+agent.json
+agent.json.status
+agent.json.tmp
+auth-headers.json
+authorization-headers.json
+*.auth-headers.json
+/headers.json
+/catalog.json
+*.log
+
+# local TLS material
+*.pem
+*.crt
+*.key
+*.csr
+*.p12
+*.pfx
+*.jks
+*.ppk
 
 # local relay state
 /data/

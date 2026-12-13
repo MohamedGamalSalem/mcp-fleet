@@ -1,3 +1,31 @@
+{{define "brand"}}
+<div class="brand">
+  <a href="/admin" aria-label="mcp-fleet devices">
+    <svg class="brand-mark" viewBox="0 0 64 64" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M32 26 V33 H13 V41"/>
+        <path d="M32 26 V41"/>
+        <path d="M32 26 V33 H51 V41"/>
+      </g>
+      <rect x="23" y="2" width="4.5" height="8" rx="1.6" fill="currentColor"/>
+      <rect x="36.5" y="2" width="4.5" height="8" rx="1.6" fill="currentColor"/>
+      <rect x="16" y="8" width="32" height="18" rx="4" fill="currentColor"/>
+      <rect x="23" y="19.5" width="18" height="3.2" rx="1.6" fill="#f26b1d"/>
+      <g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="5" y="43.5" width="13" height="8" rx="1.3"/>
+        <path d="M2.5 53.5 H20.5" stroke-width="2.6"/>
+        <rect x="26" y="43" width="12" height="8" rx="1.3"/>
+        <path d="M32 51 V54.2"/>
+        <path d="M27.5 54.6 H36.5" stroke-width="2.4"/>
+        <rect x="44" y="42.5" width="16" height="14.5" rx="1.4"/>
+        <path d="M46.2 46.2 H57.8 M46.2 50 H57.8 M46.2 53.8 H57.8"/>
+      </g>
+    </svg>
+    <span>mcp-fleet</span>
+  </a>
+</div>
+{{end}}
+
 {{define "layout"}}
 <!DOCTYPE html>
 <html lang="en">
@@ -10,13 +38,13 @@
 </head>
 <body>
 <header>
-  <h1>mcp-fleet</h1>
+  {{template "brand" .}}
   {{if .LoggedIn}}
-  <nav>
-    <a href="/admin">Devices</a>
-    <a href="/admin/pair">Pair</a>
-    <a href="/admin/clients">Clients</a>
-    <a href="/admin/audit">Audit</a>
+  <nav aria-label="Primary">
+    <a href="/admin"{{if eq .Kind "devices"}} aria-current="page"{{end}}>Devices</a>
+    <a href="/admin/pair"{{if eq .Kind "pair"}} aria-current="page"{{end}}>Pair</a>
+    <a href="/admin/clients"{{if eq .Kind "clients"}} aria-current="page"{{end}}>Clients</a>
+    <a href="/admin/audit"{{if eq .Kind "audit"}} aria-current="page"{{end}}>Audit</a>
     <form class="inline" method="post" action="/admin/logout">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <button type="submit">Log out</button>
@@ -25,9 +53,13 @@
   {{end}}
 </header>
 <main>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
   {{template "body" .}}
 </main>
+<footer class="setup muted">
+  <span>Private operations console</span>
+  {{if .SetupURL}}<span>MCP endpoint <code>{{.SetupURL}}</code></span>{{end}}
+</footer>
 </body>
 </html>
 {{end}}
@@ -42,15 +74,22 @@
   <title>Sign in · mcp-fleet</title>
   <link rel="stylesheet" href="/admin/static/admin.css">
 </head>
-<body>
+<body class="login-page">
+<header>{{template "brand" .}}</header>
 <main>
-  <h1>Sign in</h1>
-  <p class="muted">Run <code>fleet-relay oauth code</code> and type that one-time code. It is the same owner code as the MCP approval page.</p>
-  {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-  <form class="card" method="post" action="/admin/login" autocomplete="off">
-    <label>Approval code<br><input type="password" name="code" required autofocus></label>
-    <p><button type="submit">Sign in</button></p>
-  </form>
+  <section class="setup login-panel card" aria-labelledby="login-title">
+    <div class="login-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="4"/><path d="M8 13l-1 7h10l-1-7M12 13v4"/></svg>
+    </div>
+    <h1 id="login-title">Fleet sign in</h1>
+    <p class="muted">Generate a one-time owner code on the relay host, then enter it below.</p>
+    <p><code class="code-command">fleet-relay oauth code</code></p>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <form method="post" action="/admin/login" autocomplete="off">
+      <label>Approval code<br><input type="password" name="code" required autofocus></label>
+      <p><button type="submit">Sign in</button></p>
+    </form>
+  </section>
 </main>
 </body>
 </html>
@@ -62,121 +101,291 @@
 
 {{define "body"}}
 {{if eq .Kind "devices"}}
-<h2>Devices</h2>
-<div class="card">
-<table>
-  <thead>
-    <tr><th>Name</th><th>Status</th><th>Last seen</th><th>OS</th><th>Arch</th><th>Version</th><th></th></tr>
-  </thead>
-  <tbody>
-  {{range .Machines}}
-    <tr>
-      <td>{{.Name}}{{if .Hostname}}<div class="muted">{{.Hostname}}</div>{{end}}</td>
-      <td>
-        {{if .Revoked}}<span class="bad">revoked</span>
-        {{else if .Online}}<span class="ok">online</span>{{else}}<span class="muted">offline</span>{{end}}
-        {{if .Paused}}<div>paused</div>{{end}}
-      </td>
-      <td>{{.LastSeen}}</td>
-      <td>{{.OS}}</td>
-      <td>{{.Arch}}</td>
-      <td>{{.Version}}</td>
-      <td>
-        {{if not .Revoked}}
-        <form class="inline" method="post" action="/admin/devices/rename">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="name" value="{{.Name}}">
-          <input type="text" name="new_name" value="{{.Name}}" size="12" aria-label="New name for {{.Name}}">
-          <button type="submit">Rename</button>
-        </form>
-        {{if .Paused}}
-        <form class="inline" method="post" action="/admin/devices/resume">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="name" value="{{.Name}}">
-          <button type="submit">Resume</button>
-        </form>
-        {{else}}
-        <form class="inline" method="post" action="/admin/devices/pause">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="name" value="{{.Name}}">
-          <button type="submit">Pause</button>
-        </form>
-        {{end}}
-        <form class="inline" method="post" action="/admin/devices/revoke">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="name" value="{{.Name}}">
-          <button class="danger" type="submit">Revoke</button>
-        </form>
-        {{end}}
-      </td>
-    </tr>
-  {{else}}
-    <tr><td colspan="7" class="muted">No devices yet.</td></tr>
-  {{end}}
-  </tbody>
-</table>
+<div class="overview-head">
+  <div>
+    <h1>Fleet overview</h1>
+    <p class="overview-note">Machine health · refreshed <time>{{.RefreshedAt}}</time> · <a href="/admin/clients">MCP setup</a></p>
+  </div>
+  <a class="refresh" href="/admin{{if .Show}}?show={{.Show}}{{end}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 .25 4M13 2.5V6H9.5"/></svg>Refresh devices</a>
 </div>
+<section class="toolbar" aria-label="Filter machines">
+  <nav class="fleet-counts" aria-label="Filter machines">
+    <a class="count" href="/admin"{{if not .Show}} aria-current="page"{{end}}><strong class="count-value">{{.MachineCount}}</strong><span>All</span></a>
+    <a class="count" href="/admin?show=online"{{if eq .Show "online"}} aria-current="page"{{end}}><strong class="count-value">{{.OnlineCount}}</strong><span>Online</span></a>
+    <a class="count" href="/admin?show=offline"{{if eq .Show "offline"}} aria-current="page"{{end}}><strong class="count-value">{{.OfflineCount}}</strong><span>Offline</span></a>
+    <a class="count{{if .AttentionCount}} warning{{end}}" href="/admin?show=attention"{{if eq .Show "attention"}} aria-current="page"{{end}}><strong class="count-value">{{.AttentionCount}}</strong><span>Attention</span></a>
+  </nav>
+</section>
+
+<section class="fleet-list" aria-label="Machines">
+{{range .Machines}}
+  <details class="machine{{if .Attention}} warning{{end}}">
+    <summary class="machine-summary">
+      <span class="device-id">
+        <span class="device-glyph-platform {{.Glyph}}" aria-hidden="true">
+          <svg class="device-glyph" viewBox="0 0 24 24" focusable="false">
+            {{if eq .Glyph "mac"}}<rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5h8M12 16.5v4"/>
+            {{else if eq .Glyph "windows"}}<rect x="2.5" y="3.5" width="19" height="13" rx="1.5"/><path d="M7 20.5h10M12 16.5v4"/>
+            {{else if eq .Glyph "linux"}}<rect x="2.5" y="7" width="15" height="13" rx="1.5"/><path d="M6 3.5h8M17 3.5v14.5"/>
+            {{else}}<rect x="4" y="3" width="16" height="12" rx="2"/><circle cx="12" cy="19" r="2"/>{{end}}
+          </svg>
+        </span>
+        <span class="machine-name"><strong>{{.Name}}</strong><span class="muted">{{.Platform}} · {{.Arch}}</span></span>
+        {{if .Online}}<span class="status ok status-ok">online</span>{{else}}<span class="status muted status-ok">offline</span>{{end}}
+        {{if .Revoked}}<span class="status bad status-attention">Revoked</span>
+        {{else if .Paused}}<span class="status warning status-attention">Paused</span>
+        {{else if .StatsStale}}<span class="status warning status-attention">Reporting delayed</span>
+        {{else if not .StatsKnown}}<span class="status muted status-attention">Metrics not reported</span>{{end}}
+        {{if and .LowDisk (ne .AttentionLabel "Low disk space")}}<span class="disk-alert-badge">Low disk</span>{{end}}
+      </span>
+      <span class="metrics" aria-label="Machine status">
+        <span class="metric stat-cpu"><span>CPU</span><strong>{{.CPUPercent}}</strong>
+          {{if .CPUPercentKnown}}<meter aria-label="CPU used" min="0" max="100" value="{{.CPUPercentValue}}">{{.CPUPercent}} used</meter>{{end}}
+        </span>
+        <span class="metric stat-memory"><span>RAM</span><strong>{{if .MemoryKnown}}{{.MemoryUsed}} / {{.MemoryTotal}}{{else}}Unknown{{end}}</strong>
+          {{if .MemoryKnown}}<meter aria-label="RAM used" min="0" max="100" value="{{.MemoryUsedPercent}}">{{.MemoryUsedPercent}}% used</meter>{{end}}
+        </span>
+        <span class="metric stat-disk"><span>Disk</span>
+          {{if .LowDisk}}
+          <strong class="warning"><span class="metric-primary">{{.LowDiskName}} · {{.LowDiskFree}} free</span></strong><small class="disk-note">Low space</small>
+          {{range .Disks}}{{if .Low}}{{if .Known}}<meter class="urgent" aria-label="disk used" min="0" max="100" value="{{.UsedPercent}}">{{.UsedPercent}}% used</meter>{{end}}{{end}}{{end}}
+          {{else if .TopDiskKnown}}
+          <strong><span class="metric-primary">{{.TopDiskFree}} free</span> <span class="muted">of {{.TopDiskTotal}}</span></strong>
+          <meter aria-label="disk used" min="0" max="100" value="{{.TopDiskUsed}}">{{.TopDiskUsed}}% used</meter>
+          {{else}}
+          <strong>Unknown</strong>
+          {{end}}
+        </span>
+        <span class="metric stat-uptime"><span>Uptime</span><strong>{{.Uptime}}</strong></span>
+        <span class="metric stat-seen"><span>Seen</span><strong><time title="{{.LastSeenTitle}}">{{.LastSeenShort}}</time></strong></span>
+      </span>
+      <span class="details-affordance"><span>Details</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
+    </summary>
+
+    {{if and .Attention (ne .AttentionLabel "Low disk space")}}<p class="machine-attention warning"><strong>{{.AttentionLabel}}</strong> · {{.AttentionDetail}}</p>{{end}}
+
+    <div class="specs">
+      <section class="machine-overview">
+        <h2>System</h2>
+        <dl>
+          <dt>Hostname</dt><dd>{{if .Hostname}}{{.Hostname}}{{else}}Unknown{{end}}</dd>
+          <dt>Platform</dt><dd>{{.Platform}} · {{.Arch}} · Agent{{if .Version}} {{.Version}}{{end}}</dd>
+          {{if .StatsKnown}}<dt>CPU</dt><dd>{{.CPUModel}}{{if .LogicalCPUs}} · {{.LogicalCPUs}} {{.LogicalCPUsLabel}}{{end}}</dd>
+          <dt>OS</dt><dd>{{.OSVersion}}</dd>
+          <dt>Uptime</dt><dd>{{if .Uptime}}{{.Uptime}}{{else}}Not reported{{end}}</dd>
+          <dt>Last sample</dt><dd>{{.SampleAge}}{{if .SampleTimeShort}} · <time datetime="{{.SampleTime}}">{{.SampleTimeShort}}</time>{{end}}</dd>{{end}}
+          <dt>Last seen</dt><dd>{{.LastSeen}}</dd>
+        </dl>
+        {{if not .StatsKnown}}
+        <div class="empty">
+          {{if .Revoked}}
+          <p>This machine is revoked. Re-pair it with a new credential to collect system data again.</p>
+          {{else if .Paused}}
+          <p>System metrics are hidden while paused. Resume the device to reconnect.</p>
+          {{else if .Online}}
+          <p>No system sample has been received. This agent may be older or may not have opted in to system reporting.</p>
+          {{else}}
+          <p>The agent is offline, so current system data is unavailable.</p>
+          {{end}}
+        </div>
+        {{end}}
+      </section>
+      <section class="machine-overview">
+        <h2>Memory and storage</h2>
+        {{if .MemoryKnown}}
+        <div class="meter-row">
+          <span>RAM used</span>
+          <strong>{{.MemoryUsed}} / {{.MemoryTotal}}</strong>
+          <meter min="0" max="100" value="{{.MemoryUsedPercent}}">{{.MemoryUsedPercent}}% used</meter>
+        </div>
+        {{else if .StatsKnown}}<p class="muted">Memory capacity was not reported.</p>{{end}}
+        {{if .Disks}}
+          {{range .Disks}}
+          <div class="meter-row{{if .Low}} warning{{end}}">
+            <span>Drive {{.Name}}</span>
+            <strong>{{.Free}} free / {{.Total}}</strong>
+            {{if .Known}}<meter min="0" max="100" value="{{.UsedPercent}}">{{.UsedPercent}}% used</meter>{{end}}
+            {{with .Warning}}<span>{{.}}</span>{{end}}
+          </div>
+          {{end}}
+        {{else if .StatsKnown}}<p class="muted">No fixed drives were reported.</p>{{end}}
+      </section>
+    </div>
+
+    {{if not .Revoked}}
+    <div class="machine-actions" aria-label="Actions for {{.Name}}">
+      <form class="inline" method="post" action="/admin/devices/rename">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <input type="text" name="new_name" value="{{.Name}}" size="12" aria-label="New name for {{.Name}}">
+        <button type="submit">Rename</button>
+      </form>
+      {{if .Paused}}
+      <form class="inline" method="post" action="/admin/devices/resume">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit">Resume</button>
+      </form>
+      {{else}}
+      <form class="inline" method="post" action="/admin/devices/pause">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit">Pause</button>
+      </form>
+      {{end}}
+      <form class="inline" method="post" action="/admin/devices/revoke">
+        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button class="danger" type="submit">Revoke</button>
+      </form>
+    </div>
+    {{end}}
+  </details>
+{{end}}
+{{if not .Machines}}
+  <section class="empty setup">
+    {{if .MachineCount}}
+    <h2>No machines match this filter.</h2>
+    <p><a href="/admin">Show all machines</a></p>
+    {{else}}
+    <h2>Add your first machine</h2>
+    <ol>
+      <li>Start pairing from the agent on the machine you want to add. The agent prints a one-time pairing code.</li>
+      <li>Open <a href="/admin/pair">Pair</a> and sign in with a code from <code>fleet-relay oauth code</code> on the relay host.</li>
+      <li>Check the pending device name, enter the agent’s pairing code, and approve it.</li>
+      <li>After approval, enrollment saves the agent configuration. Start <code>fleet-agent run</code> or install the agent service. Enable <code>report_system</code> only if you want live system metrics.</li>
+    </ol>
+    {{if .SetupURL}}<p>MCP setup URL: <code>{{.SetupURL}}</code></p>{{else}}<p class="muted">Configure the relay’s trusted public URL to display the MCP setup endpoint.</p>{{end}}
+    {{end}}
+  </section>
+{{end}}
+</section>
+
 {{else if eq .Kind "clients"}}
-<h2>OAuth clients</h2>
+<h1>Clients and access</h1>
+<section class="setup">
+  <h2 class="section-heading">Connect a client</h2>
+  <p>OAuth clients register through MCP discovery. Approve an authorization request with a one-time code from <code>fleet-relay oauth code</code>. Review every pre-checked capability, keep only what the client needs, then add capabilities per machine as needed.</p>
+  <p>Static tokens are created with the relay CLI. Scope each token to the machines it needs. Empty capability data on legacy tokens means <strong>all capabilities</strong> on those machines.</p>
+  <p class="muted">Start with <code>fleet-relay token create --name NAME --machines MACHINE --grant MACHINE=read</code>, then add only the capabilities that client requires.</p>
+  {{if .SetupURL}}<p>MCP setup URL: <code>{{.SetupURL}}</code></p>{{else}}<p class="muted">The relay’s trusted public URL is not configured.</p>{{end}}
+</section>
+
+<h2 class="section-heading">OAuth clients</h2>
 <div class="card">
 <table>
-  <thead><tr><th>ID</th><th>Name</th><th>Redirects</th><th></th></tr></thead>
+  <thead><tr><th>Name</th><th>Redirects</th><th></th></tr></thead>
   <tbody>
-  {{range .Clients}}
+  {{range $i, $client := .Clients}}
     <tr>
-      <td><code>{{.ID}}</code></td>
-      <td>{{.Name}}{{if .Revoked}} <span class="bad">revoked</span>{{end}}</td>
-      <td>{{.Redirects}}</td>
+      <td>{{$client.Name}}{{if $client.Revoked}} <span class="status bad">revoked</span>{{end}}</td>
+      <td>{{$client.Redirects}}</td>
       <td>
-        {{if not .Revoked}}
+        {{if not $client.Revoked}}
         <form method="post" action="/admin/clients/revoke">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="id" value="{{.ID}}">
+          <input type="hidden" name="id" value="{{$client.ID}}">
           <button class="danger" type="submit">Revoke</button>
         </form>
         {{end}}
       </td>
     </tr>
-  {{else}}
-    <tr><td colspan="4" class="muted">No clients yet.</td></tr>
+  {{end}}
+  {{if not .Clients}}
+    <tr><td colspan="3" class="muted">No OAuth clients yet.</td></tr>
   {{end}}
   </tbody>
 </table>
 </div>
-<h2>Grants</h2>
+
+<h2 class="section-heading">Access grants</h2>
 <div class="card">
 <table>
-  <thead><tr><th>ID</th><th>Client</th><th>Machines</th><th>Expires</th><th></th></tr></thead>
+  <thead><tr><th>Client</th><th>Machines</th><th>Capabilities</th><th>Expiry</th><th>Last used</th><th>Status</th><th></th></tr></thead>
   <tbody>
-  {{range .Grants}}
+  {{range $i, $grant := .Grants}}
     <tr>
-      <td><code>{{.ID}}</code></td>
-      <td>{{.ClientID}}{{if .Revoked}} <span class="bad">revoked</span>{{end}}</td>
-      <td>{{.Machines}}</td>
-      <td>{{.Expires}}</td>
+      <td>{{$grant.DisplayName}} <span class="muted">{{$grant.Kind}}</span></td>
+      <td>{{$grant.Machines}}</td>
       <td>
-        {{if not .Revoked}}
+        {{if $grant.TokenName}}<div class="muted">Token name · {{$grant.TokenName}}</div>{{end}}
+        {{if $grant.CapabilitiesUnknown}}<span class="warning">Capability data unavailable</span>
+        {{else if $grant.AllCapabilities}}<strong>All capabilities</strong>
+        {{else}}
+          {{range $grant.Scopes}}{{if .Capabilities}}<div>{{.Machine}}: {{.Capabilities}}</div>{{else}}<div>{{.Machine}}: No capabilities</div>{{end}}{{end}}
+        {{end}}
+      </td>
+      <td><time>{{if $grant.Expires}}{{$grant.Expires}}{{else}}No expiry{{end}}</time>{{if and $grant.OAuth (eq $grant.Status "Access expired")}}<div class="muted">Refresh may still be usable</div>{{end}}{{if eq $grant.Status "Revoked"}}<div class="muted">Access and refresh revoked</div>{{end}}</td>
+      <td><time>{{if $grant.LastUsed}}{{$grant.LastUsed}}{{else}}Never{{end}}</time></td>
+      <td><span class="status {{if eq $grant.Status "Active"}}ok{{else if eq $grant.Status "Expired"}}warning{{else}}bad{{end}}">{{$grant.Status}}</span></td>
+      <td>
+                {{if $grant.OAuth}}
+                {{if not $grant.Revoked}}
         <form method="post" action="/admin/grants/revoke">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
-          <input type="hidden" name="id" value="{{.ID}}">
+          <input type="hidden" name="id" value="{{$grant.ID}}">
+          <button class="danger" type="submit">Revoke</button>
+        </form>
+                {{end}}
+                {{else if and (not $grant.Revoked) (eq $grant.Status "Active")}}
+        <form method="post" action="/admin/tokens/revoke">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="token_id" value="{{$grant.ID}}">
           <button class="danger" type="submit">Revoke</button>
         </form>
         {{end}}
       </td>
     </tr>
-  {{else}}
-    <tr><td colspan="5" class="muted">No grants yet.</td></tr>
+  {{end}}
+  {{if not .Grants}}
+    <tr><td colspan="7" class="muted">No access grants yet.</td></tr>
   {{end}}
   </tbody>
 </table>
 </div>
+
+{{else if eq .Kind "pair"}}
+<h1>{{if .LoggedIn}}Pair a device{{else}}Pair sign in{{end}}</h1>
+{{if not .LoggedIn}}
+<section class="setup card">
+  <p>Run <code>fleet-relay oauth code</code> on the relay host and enter the one-time code. The same owner session can then manage devices, pairing, clients, and audit.</p>
+  <form method="post" action="/admin/pair/login" autocomplete="off">
+    <label>Approval code<br><input type="password" name="code" required autofocus></label>
+    <p><button type="submit">Sign in</button></p>
+  </form>
+</section>
+{{else}}
+<section class="setup">
+  <h2 class="section-heading">Finish pairing</h2>
+  <ol>
+    <li>Start <code>fleet-agent enroll</code>. It prints a one-time pairing code and appears below while the request is pending.</li>
+    <li>Confirm the device name is the machine you intended to add.</li>
+    <li>Enter the agent’s pairing code below and approve it. Enrollment then saves the agent configuration.</li>
+  </ol>
+</section>
+<div class="card">
+  <h2 class="section-heading">Pending requests</h2>
+  <ul>
+  {{range .Pending}}<li>{{.Name}} · expires {{.Expires}}</li>{{else}}<li class="muted">No pending requests.</li>{{end}}
+  </ul>
+  <form method="post" action="/admin/pair/approve" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Device pairing code<br><input type="text" name="code" required></label>
+    <p><button type="submit">Approve device</button></p>
+  </form>
+</div>
+<p>Start <code>fleet-agent run</code> or install a service. <a href="/admin">Back to devices</a></p>
+{{end}}
+
 {{else if eq .Kind "audit"}}
-<h2>Audit log</h2>
-<form class="filters" method="get" action="/admin/audit">
-  <input type="text" name="tool" value="{{.FilterTool}}" placeholder="tool" aria-label="Tool">
-  <input type="text" name="machine" value="{{.FilterMachine}}" placeholder="machine" aria-label="Machine">
-  <button type="submit">Filter</button>
-</form>
+<h1>Audit log</h1>
+<section class="toolbar">
+  <form class="filters" method="get" action="/admin/audit">
+    <input type="text" name="tool" value="{{.FilterTool}}" placeholder="tool" aria-label="Tool">
+    <input type="text" name="machine" value="{{.FilterMachine}}" placeholder="machine" aria-label="Machine">
+    <button type="submit">Filter</button>
+  </form>
+</section>
 <div class="card">
 <table>
   <thead><tr><th>When</th><th>Tool</th><th>Machine</th><th>Token</th><th>Result</th><th>Arguments</th></tr></thead>

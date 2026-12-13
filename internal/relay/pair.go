@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net/http"
 	"strings"
 	"time"
@@ -74,52 +73,6 @@ func (s *Server) pollPair(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-var pairPage = template.Must(template.New("pair").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pair a device · mcp-fleet</title>
-  <style>
-    body { font: 16px/1.4 ui-sans-serif, system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; }
-    form { margin: 1rem 0; }
-    input, button { font: inherit; padding: 0.3rem 0.5rem; }
-    .muted { color: #555; }
-  </style>
-</head>
-<body>
-{{if not .LoggedIn}}
-  <h1>Sign in</h1>
-  <p class="muted">Type a code from <code>fleet-relay oauth code</code>.</p>
-  {{if .Error}}<p>{{.Error}}</p>{{end}}
-  <form method="post" action="/admin/pair/login" autocomplete="off">
-    <input type="password" name="code" required autofocus>
-    <button type="submit">Sign in</button>
-  </form>
-{{else}}
-  <p><a href="/admin">Devices</a></p>
-  <h1>Approve a device</h1>
-  <p class="muted">The agent prints a one-time code. Pending requests are listed without that code.</p>
-  {{if .Error}}<p>{{.Error}}</p>{{end}}
-  <ul>
-  {{range .Pending}}<li>{{.Name}} · expires {{.Expires}}</li>{{else}}<li>No pending requests.</li>{{end}}
-  </ul>
-  <form method="post" action="/admin/pair/approve" autocomplete="off">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <input type="text" name="code" required aria-label="Pairing code">
-    <button type="submit">Approve</button>
-  </form>
-{{end}}
-</body>
-</html>`))
-
-type pairView struct {
-	LoggedIn bool
-	Error    string
-	CSRF     string
-	Pending  []pairPending
-}
-
 type pairPending struct {
 	Name    string
 	Expires string
@@ -128,9 +81,10 @@ type pairPending struct {
 func (s *Server) handlePairAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if r.URL.Path == "/admin/pair/login" && r.Method == http.MethodPost {
 		s.pairLogin(w, r)
 		return
@@ -178,7 +132,7 @@ func (s *Server) pairLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.ConsumeApproval(r.FormValue("code")); err != nil {
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = pairPage.Execute(w, pairView{Error: "login rejected"})
+		s.renderPair(w, store.AdminSession{}, "login rejected")
 		return
 	}
 	raw, _, err := s.Store.CreateAdminSession(12 * time.Hour)
@@ -211,7 +165,10 @@ func pairErr(err error) string {
 }
 
 func (s *Server) renderPair(w http.ResponseWriter, sess store.AdminSession, msg string) {
-	view := pairView{LoggedIn: sess.ID != "", CSRF: sess.CSRF, Error: msg}
+	view := adminView{
+		Title: "Pair", Kind: "pair", LoggedIn: sess.ID != "", CSRF: sess.CSRF,
+		Error: msg, SetupURL: s.setupURL(),
+	}
 	if view.LoggedIn {
 		rows, err := s.Store.ListPendingPairings()
 		if err != nil {
@@ -219,8 +176,8 @@ func (s *Server) renderPair(w http.ResponseWriter, sess store.AdminSession, msg 
 			return
 		}
 		for _, row := range rows {
-			view.Pending = append(view.Pending, pairPending{Name: row.Name, Expires: row.ExpiresAt.UTC().Format(time.RFC3339)})
+			view.Pending = append(view.Pending, pairPending{Name: row.Name, Expires: adminTimestamp(row.ExpiresAt)})
 		}
 	}
-	_ = pairPage.Execute(w, view)
+	s.renderAdmin(w, "layout", view)
 }

@@ -33,6 +33,8 @@ type Config struct {
 	// ComputerUse enables desktop screenshots and input events on macOS and Windows.
 	// Off by default.
 	ComputerUse bool `json:"computer_use,omitempty"`
+	// ReportSystem enables non-identifying system telemetry on heartbeats.
+	ReportSystem bool `json:"report_system,omitempty"`
 	// StatusPath is where the process writes connection status for the tray.
 	// It is not stored in the config file.
 	StatusPath string `json:"-"`

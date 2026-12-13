@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -64,7 +66,17 @@ func NewWithCatalog(st *store.Store, log *slog.Logger, file CatalogFile) (*Serve
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Server{Store: st, Hub: NewHub(), Log: log, tools: policy}
+	hub := NewHub()
+	hub.valid = func(machineID string, credHash []byte) bool {
+		m, err := st.GetMachineByID(machineID)
+		if err != nil || m.PausedAt != nil || m.RevokedAt != nil {
+			return false
+		}
+		// Re-enrollment preserves the machine ID but replaces its credential.
+		active, err := st.MachineActiveWithCredential(machineID, credHash)
+		return err == nil && active
+	}
+	s := &Server{Store: st, Hub: hub, Log: log, tools: policy}
 	s.mcp = mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-fleet",
 		Version: version.Version,
@@ -240,11 +252,17 @@ func (s *Server) watchRevoke(machineID string, credHash []byte, sess *peer.Sessi
 		case <-sess.Done():
 			return
 		case <-t.C:
+			if cur, err := s.Store.GetMachineByID(machineID); err != nil || cur.PausedAt != nil || cur.RevokedAt != nil {
+				s.Hub.clearSystemStats(machineID, sess)
+			}
 			active, err := s.Store.MachineActiveWithCredential(machineID, credHash)
 			if err == nil && !active {
 				s.Hub.Remove("", sess)
 				sess.Close()
 				return
+			}
+			if err != nil {
+				s.Hub.clearSystemStats(machineID, sess)
 			}
 		}
 	}
@@ -347,6 +365,16 @@ func (s *Server) onAgentNote(machineID string, credHash []byte, sess *peer.Sessi
 			sess.Close()
 			return
 		}
+		var heartbeat protocol.Heartbeat
+		heartbeatErr := protocol.Decode(msg.Payload, &heartbeat)
+		cur, machineErr := s.Store.GetMachineByID(machineID)
+		if err != nil || heartbeatErr != nil || machineErr != nil || cur.PausedAt != nil || cur.RevokedAt != nil {
+			s.Hub.clearSystemStats(machineID, sess)
+		} else if heartbeat.System != nil {
+			if stats := validateSystemStats(heartbeat.System); stats != nil {
+				s.Hub.cacheSystemStats(machineID, sess, credHash, stats)
+			}
+		}
 		if err := s.Store.Touch(machineID); err != nil {
 			s.Log.Warn("heartbeat", "machine_id", machineID, "error", err)
 		}
@@ -355,6 +383,88 @@ func (s *Server) onAgentNote(machineID string, credHash []byte, sess *peer.Sessi
 	case protocol.TypeSessionEvent:
 		s.recordSessionEvent(msg)
 	}
+}
+
+const (
+	maxSystemStatsText  = 256
+	maxSystemStatsDisks = 32
+)
+
+func validateSystemStats(in *protocol.SystemStats) *protocol.SystemStats {
+	if in == nil {
+		return nil
+	}
+	out := &protocol.SystemStats{
+		CPUModel:      cleanSystemStatsText(in.CPUModel),
+		OSVersion:     cleanSystemStatsText(in.OSVersion),
+		UptimeSeconds: in.UptimeSeconds,
+	}
+	if in.LogicalCPUs > 0 {
+		out.LogicalCPUs = in.LogicalCPUs
+	}
+	if in.CPUPercent != nil {
+		percent := *in.CPUPercent
+		if !math.IsNaN(percent) && !math.IsInf(percent, 0) && percent >= 0 && percent <= 100 {
+			out.CPUPercent = &percent
+		}
+	}
+	if in.MemoryTotal > 0 {
+		out.MemoryTotal = in.MemoryTotal
+		if in.MemoryAvailable <= in.MemoryTotal {
+			out.MemoryAvailable = in.MemoryAvailable
+		}
+	}
+	if len(in.Disks) > maxSystemStatsDisks {
+		return nil
+	}
+	seen := make(map[string]bool, len(in.Disks))
+	for _, disk := range in.Disks {
+		name, ok := systemDiskName(disk.Name)
+		if !ok || seen[name] || disk.Total == 0 || disk.Free > disk.Total {
+			continue
+		}
+		seen[name] = true
+		out.Disks = append(out.Disks, protocol.DiskStats{
+			Name:  name,
+			Total: disk.Total,
+			Free:  disk.Free,
+		})
+	}
+	if out.CPUModel == "" && out.LogicalCPUs == 0 && out.OSVersion == "" &&
+		out.CPUPercent == nil && out.MemoryTotal == 0 && out.UptimeSeconds == 0 && len(out.Disks) == 0 {
+		return nil
+	}
+	return out
+}
+
+func cleanSystemStatsText(s string) string {
+	s = strings.TrimSpace(strings.ToValidUTF8(s, ""))
+	if len(s) > maxSystemStatsText {
+		return ""
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
+	return s
+}
+
+func systemDiskName(name string) (string, bool) {
+	if name == "/" {
+		return name, true
+	}
+	if len(name) != 2 || name[1] != ':' {
+		return "", false
+	}
+	letter := name[0]
+	if letter >= 'a' && letter <= 'z' {
+		letter -= 'a' - 'A'
+	}
+	if letter < 'A' || letter > 'Z' {
+		return "", false
+	}
+	return string([]byte{letter, ':'}), true
 }
 
 func (s *Server) recordSessionEvent(msg protocol.Message) {

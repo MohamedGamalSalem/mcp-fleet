@@ -1,159 +1,454 @@
 ![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo.png#gh-light-mode-only)
 ![mcp-fleet: a connector with three cords ending at a laptop, a desktop, and a server](assets/logo-dark.png#gh-dark-mode-only)
 
-One MCP URL for every computer you own. The relay stays up; each machine dials out.
+# mcp-fleet
 
-[CI](https://github.com/MohamedGamalSalem/mcp-fleet/actions/workflows/ci.yml)
-[MIT License](LICENSE)
-[Go 1.25](go.mod)
+Connect Codex or another MCP client to your computers through one relay. You choose the machines and actions each client can use. File tools stay within each agent's configured roots, while shell tools have the OS account's broader reach.
 
-## What it is
+[Quickstart](#quickstart) · [Changes since v0.4.0](#changes-since-v040) · [Private setup](#private-multi-machine-setup) · [Security](#security) · [CLI reference](#cli-reference) · [MCP tools](#mcp-tools) · [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) · [MIT License](LICENSE) · [Go 1.25](go.mod)
 
-An MCP client talks to one relay. Each computer runs `fleet-agent`, which opens an outbound WebSocket. Nothing on the computer listens. There is no SSH port and no VPN.
+![Fleet dashboard showing laptop, relay-host, and workstation online with a low-disk warning](assets/dashboard.png)
 
-`fleet-relay` routes tool calls. SQLite holds machines, SHA-256 token hashes, enrollment codes, and job metadata. File contents and command output are not stored. Job output stays in a ring buffer on the agent.
+*Example dashboard data. `laptop`, `relay-host`, and `workstation` are online. `workstation` has a low-disk warning. All values shown are simulated.*
 
-Clients that speak MCP OAuth connect with the flow in [Connect any MCP client](#connect-any-mcp-client). A static bearer token remains for clients that can only send a header. See [docs/oauth.md](docs/oauth.md).
+## What it does
 
-## Architecture
+`fleet-relay` is the only process that accepts connections. It serves MCP over Streamable HTTP at `/mcp`. Each controlled computer runs `fleet-agent`, which opens an outbound WebSocket to the relay.
 
-```mermaid
-flowchart LR
-  client["MCP client"]
-  relay["fleet-relay<br/>/mcp"]
-  a["fleet-agent<br/>laptop"]
-  b["fleet-agent<br/>workstation"]
+The relay routes each tool call to an approved machine. It stores machine records, token hashes, pairing records, job metadata, and a redacted audit log. File contents and command output stay off the relay except while they are in flight.
 
-  client -->|"Bearer token<br/>Streamable HTTP"| relay
-  a -->|"outbound WebSocket"| relay
-  b -->|"outbound WebSocket"| relay
-  a -.->|"file chunks via relay"| b
-```
+| Ask your client | Fleet can use |
+| --- | --- |
+| "Read the README and list the open TODOs." | `read_file` and `search_files` |
+| "Show the branch and uncommitted files." | `git_status` |
+| "Check memory, CPU, uptime, and free disk space." | `list_machines` on reporting source-build agents with `read` access |
+| "Run this long test and follow its output." | `start_job` and `job_logs` |
+| "Copy the report from `laptop` to `workstation`." | `transfer_file` with `transfer` on both machines |
 
-1. On the relay host, create a one-time enrollment code and a client token scoped to machine names.
-2. `fleet-agent enroll` exchanges the code for a machine credential and writes `agent.json` mode `0600`.
-3. `fleet-agent run` keeps the socket up, with reconnect and a 15s heartbeat.
-4. The client calls tools on `/mcp`. Each call checks the token's machine allow-list.
-
-`transfer_file` streams one chunk at a time through the relay. `mode=relay` is implemented. `mode=p2p` is rejected so a later version can move the bytes off the relay without an API change.
+The client can use only the machines and capabilities approved for its grant.
 
 ## Quickstart
 
-Install both binaries, after the script checks the archive against `checksums.txt` from the release:
+This path uses one computer and loopback only. It creates a disposable workspace, pairs one agent through the dashboard, and gives Codex read access to that workspace. No administrator account or public listener is needed. Keep the agent config outside the workspace root.
+
+You need three terminals. Keep each terminal in its role.
+
+| Terminal | Role |
+| --- | --- |
+| 1 | Run `fleet-relay` |
+| 2 | Pair `fleet-agent`, then keep it running |
+| 3 | Use the dashboard, verify the machine, and run Codex |
+
+### Build the source
+
+`v0.5.0` is the target for this source snapshot. A source ZIP gives you the current source tree without requiring hosted release or raw-file access. Build it from the extracted source directory. Go 1.25 or newer is required, and these two binaries do not need cgo.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh
+cd /path/to/extracted/mcp-fleet
+mkdir -p "$HOME/mcp-fleet-demo/bin"
+CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-relay" ./cmd/fleet-relay
+CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-agent" ./cmd/fleet-agent
+export PATH="$HOME/mcp-fleet-demo/bin:$PATH"
 ```
 
-`FLEET_VERSION=v0.2.0` selects a release. `FLEET_PREFIX` selects the directory (the default is `/usr/local/bin` when that directory is writable, otherwise `~/.local/bin`). Set `GITHUB_TOKEN` when the release is private.
+On Windows, build from PowerShell with the same source tree and Go version, write the executables to a folder you control, and add that folder to `PATH`. A plain source build reports the built-in development version. Release tooling supplies the tagged version.
 
-Or build from source. Go 1.25 or newer.
+Use the source build until an immutable `v0.5.0` release is published. Historical tags alone provide no downloadable binaries.
+
+<details>
+<summary>Future download and install, after a v0.5.0 release</summary>
+
+The commands and links below become available only after release maintainers publish and verify a hosted `v0.5.0` release.
+
+The release pipeline produces Linux and macOS `.tar.gz` files and Windows `.zip` files for amd64 and arm64. The Linux amd64 archive also supports the cgo tray build. Check `checksums.txt` against the archive you choose.
+
+On macOS or Linux, download the installer from the immutable release tag and run it from outside the extracted source tree. The installer places both executables in `$HOME/.local/bin`.
 
 ```bash
-# terminal 1
-mkdir -p data
-go run ./cmd/fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db
+cd "$HOME"
+mkdir -p "$HOME/.local/bin"
+curl -fsSL -o /tmp/mcp-fleet-install.sh \
+  https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/v0.5.0/scripts/install.sh
+env FLEET_VERSION=v0.5.0 FLEET_PREFIX="$HOME/.local/bin" sh /tmp/mcp-fleet-install.sh
+export PATH="$HOME/.local/bin:$PATH"
+fleet-relay --version
+fleet-agent --version
 ```
 
-```bash
-# terminal 2
-go run ./cmd/fleet-relay enroll create --name laptop --db ./data/fleet.db
-go run ./cmd/fleet-relay token create --name cursor --machines laptop --db ./data/fleet.db
+After publication of an immutable `v0.5.0` release, its release page will hold the archives, checksums, and download links. Do not substitute an installer from a moving branch or an unverified prerelease asset.
 
-go run ./cmd/fleet-agent enroll \
+</details>
+
+### 1. Create the disposable workspace
+
+The agent will expose only `$HOME/mcp-fleet-demo/workspace`. Keep relay state and the agent config outside that root.
+
+```bash
+mkdir -p "$HOME/mcp-fleet-demo/relay" "$HOME/mcp-fleet-demo/workspace"
+chmod 700 "$HOME/mcp-fleet-demo"
+printf '# Fleet demo\n\nThis is a disposable file for the first run.\n' > "$HOME/mcp-fleet-demo/workspace/README.md"
+```
+
+### 2. Terminal 1: start the relay
+
+```bash
+fleet-relay serve \
+  --listen 127.0.0.1:8787 \
+  --public-url http://127.0.0.1:8787 \
+  --allow 127.0.0.1 \
+  --db "$HOME/mcp-fleet-demo/relay/fleet.db"
+```
+
+Leave terminal 1 open.
+
+### 3. Terminal 2: start device pairing
+
+Omitting `--code` makes the agent print a one-time pairing code and wait for approval.
+
+```bash
+fleet-agent enroll \
   --relay http://127.0.0.1:8787 \
-  --code 'THE-CODE' \
   --name laptop \
-  --root "$PWD"
-go run ./cmd/fleet-agent run
+  --root "$HOME/mcp-fleet-demo/workspace" \
+  --config "$HOME/mcp-fleet-demo/agent.json" \
+  --no-keep-awake
 ```
 
-The enrollment code is shown once, expires in 15 minutes, and works once. The token (`flt_...`) is shown once. The database stores its SHA-256. `FLEET_DB` overrides `--db` when the flag is left at its default (`./data/fleet.db`).
+### 4. Terminal 3: approve the device
 
-Ask the model to call `list_machines`, then `run_command` on `laptop`. `fleet-relay token revoke --name cursor --db ./data/fleet.db` makes the next request return 401.
-
-### Docker
+Create the dashboard login code before other terminal commands so it remains unused.
 
 ```bash
-docker compose up --build -d
-docker compose exec relay fleet-relay enroll create --name laptop --db /data/fleet.db
-docker compose exec relay fleet-relay token create --name cursor --machines laptop --db /data/fleet.db
+fleet-relay oauth code --db "$HOME/mcp-fleet-demo/relay/fleet.db"
 ```
 
-Compose publishes `127.0.0.1:8787` only. Do not change that to `8787:8787` on a shared network: tokens and enrollment codes would travel in cleartext. The process inside the container listens on `:8787` so Docker can forward the port, and it logs an error for that non-loopback listen. From this machine, use `http://127.0.0.1:8787`. For any other machine, terminate TLS in front of the host's loopback port. [deploy/Caddyfile](deploy/Caddyfile) is a site block. State is `/data/fleet.db`, created mode `0600`.
+Open [http://127.0.0.1:8787/admin/pair](http://127.0.0.1:8787/admin/pair), enter that code, then enter the pairing code printed in terminal 2. Approval writes `agent.json` with mode `0600` on macOS and Linux. Enrollment prints `enrolled laptop` and exits.
 
-The sample site block expects a public name so Caddy can obtain a certificate, and it binds ports 80 and 443. On a machine with no public name, set `tls internal` (and skip the port 80 redirect if you cannot bind it) and install that local root into the trust store the agent and the MCP client actually use. Go uses the system store. Node, including `mcp-remote`, does not: set `NODE_EXTRA_CA_CERTS` to the root file.
-
-### Relay on a VPS
-
-Bind the relay to localhost and terminate TLS in Caddy. [deploy/Caddyfile](deploy/Caddyfile) is the site block.
+Return to terminal 2 and start the agent.
 
 ```bash
-fleet-relay serve --listen 127.0.0.1:8787 --db /var/lib/mcp-fleet/fleet.db
+fleet-agent run --config "$HOME/mcp-fleet-demo/agent.json"
 ```
 
-```caddyfile
-fleet.example.com {
-	reverse_proxy 127.0.0.1:8787
+### 5. Verify the local setup
+
+In terminal 3, run these checks. A successful health check returns `{"ok":true}`. `machine list` should contain `laptop`. Refresh the dashboard and confirm that it shows `laptop` as online.
+
+```bash
+curl -fsS http://127.0.0.1:8787/healthz
+fleet-relay --version
+fleet-agent --version
+fleet-relay machine list --db "$HOME/mcp-fleet-demo/relay/fleet.db"
+```
+
+### 6. Connect Codex with read-only access
+
+First check whether the name `fleet` is already in your Codex configuration.
+
+```bash
+codex mcp get fleet
+```
+
+If that command finds an existing server, use `fleet-demo` for every Codex name below and change `[mcp_servers.fleet]` to `[mcp_servers.fleet-demo]`. Do not overwrite an existing setup.
+
+Create a second one-time approval code before you add the relay. The first code was consumed by the dashboard login.
+
+```bash
+fleet-relay oauth code --db "$HOME/mcp-fleet-demo/relay/fleet.db"
+```
+
+Register the relay. Codex may start OAuth immediately after this command.
+
+```bash
+codex mcp add fleet --url http://127.0.0.1:8787/mcp
+```
+
+If the approval page opens, enter the new code there. If login does not start, run:
+
+```bash
+codex mcp login fleet
+```
+
+Use `codex mcp login fleet` later only when you need to reconnect.
+
+On a fresh approval request, each current machine has `read`, `write`, `shell`, `git`, and `transfer` checked. `browser` and `computer` are unchecked. The `*` row starts unchecked.
+
+For the quickstart, make only the following selections on the approval page.
+
+| Machine or row | Check | Uncheck |
+| --- | --- | --- |
+| `laptop` | `read` | `write`, `shell`, `git`, `transfer`, `browser`, `computer` |
+| Every other current machine | Nothing | All seven capabilities |
+| `*` (`all current and future machines`) | Nothing | `read`, `write`, `shell`, `git`, `transfer`, `browser`, `computer` |
+
+Recheck the whole page before approval.
+
+`read` permits `read_file`, `list_dir`, and `search_files` on the approved machine. It does not permit writes or commands.
+
+If the approval code is rejected, the page keeps the submitted selections that are still supported. An explicitly empty selection also remains empty. Enter a current one-time code and retry. If the request itself expires, create a new one, then repeat the machine and capability selection before approval.
+
+Codex can ask before each MCP tool call. To set per-call approval explicitly, merge this value into the existing `[mcp_servers.fleet]` table created by `codex mcp add`. Do not add a second table.
+
+```toml
+[mcp_servers.fleet]
+url = "http://127.0.0.1:8787/mcp"
+default_tools_approval_mode = "prompt"
+```
+
+### 7. Run the first read-only task
+
+Open Codex in the disposable workspace and ask a task that needs one machine and no shell.
+
+```bash
+cd "$HOME/mcp-fleet-demo/workspace"
+codex
+```
+
+```text
+Use Fleet to list my machines, then read README.md from laptop's allowed root and summarize it in one sentence. Do not use shell.
+```
+
+A successful trace can look like this.
+
+| Tool call | Example result |
+| --- | --- |
+| `list_machines` | `laptop` is connected |
+| `read_file` | The demo file says it is a disposable document for the first run |
+| Final answer | The file is a short disposable demo document for the first run |
+
+If Codex calls `read_file` before `list_machines`, that is also valid. The relay checks the approved machine and capability on every call.
+
+## Sandbox boundaries
+
+The relay and agent have different jobs. The relay stores metadata and routes calls. The agent exposes local files and actions to an approved client.
+
+- File tools resolve inside the agent's `--root` entries. The first root is the base for relative paths.
+- A `read` grant can read every non-denylisted file under every allowed root. Put only intended project files there.
+- `run_command`, `start_job`, and the interactive session tools run as the OS account that started `fleet-agent`. Their working directory is checked against the allowed roots. The commands can reach anything that OS account can access. The command policy rejects privilege escalation such as `sudo`, plus power-off commands and some named wrappers. This string check is not a shell sandbox.
+- A `transfer` grant on both machines lets `transfer_file` read from the source root and write under the destination root without separate `read` or `write` grants. Each path must still resolve inside that machine's roots and pass its denylist. When the destination agent has `require_approval` enabled, its first write chunk needs local approval. The source agent does not require approval for the read.
+- The agent shell account can read its own `agent.json` and machine credential. A shell-capable client can do the same.
+- A separate relay account, a separate agent account, and an empty first working folder reduce this risk. Grant `read` first. Add `write` when the client must edit files and `transfer` only for an intended file flow. Add `git` or `shell` only when that client and machine need them.
+- Codex may have broad abilities on its own computer. The Fleet grant controls only calls made through this MCP server.
+
+Do not place owner credentials, the relay database, TLS private keys, or unrelated personal files inside an agent's allowed roots or within reach of its OS account.
+
+## Changes since v0.4.0
+
+These additions are in the target `v0.5.0` source snapshot and not in the `v0.4.0` release.
+
+- Authenticated `/admin` views show system specifications, CPU, memory, disks, uptime, stale samples, and low-disk attention for connected reporting agents.
+- `/admin/clients` lists static client-token grants with machine and capability scope, status, expiry, and last use. It does not reveal the raw token.
+- `list_machines` can return optional `system` and `system_updated_at` fields for a connected, unpaused reporting agent when the client has `read` access to that machine.
+- Older agents omit both fields.
+- The stricter default denylist and case-insensitive matching described in the configuration reference change behavior from `v0.4.0`.
+
+System reporting is off by default. There is no enrollment CLI flag. Stop the agent, update the existing JSON without replacing its identity or roots, restrict the file, and restart the agent.
+
+This standard-library script preserves every existing value and sets `report_system` to `true` without printing the credential.
+
+```bash
+python3 - <<'PY'
+import json
+import os
+import tempfile
+from pathlib import Path
+
+path = Path.home() / "mcp-fleet-demo" / "agent.json"
+data = json.loads(path.read_text())
+data["report_system"] = True
+temporary = None
+try:
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        dir=path.parent,
+        encoding="utf-8",
+        delete=False,
+    ) as output:
+        temporary = Path(output.name)
+        json.dump(data, output, indent=2)
+        output.write("\n")
+    os.replace(temporary, path)
+finally:
+    if temporary is not None and temporary.exists():
+        temporary.unlink()
+PY
+```
+
+If you use a different `--config` path, change `path` before you run the script. Keep the config outside the agent's allowed roots. Do not enroll again just to enable reporting. Re-enrollment replaces the machine credential.
+
+This script path is for macOS and Linux. On Windows, use a JSON-aware editor and grant the agent account access to the file.
+
+Start the foreground agent again, or restart the installed user service. Then ask Codex for health without granting a shell.
+
+```text
+Call list_machines and report laptop's health, RAM, uptime, and free disk space. Do not run shell commands.
+```
+
+The missing `shell` grant is what restricts the client. The prompt alone is not a security boundary. A current source response can contain this shape.
+
+```json
+{
+  "name": "laptop",
+  "online": true,
+  "paused": false,
+  "system_updated_at": "2026-12-13T19:00:00Z",
+  "system": {
+    "cpu_model": "Example CPU",
+    "logical_cpus": 8,
+    "os_version": "Example OS",
+    "cpu_percent": 12.5,
+    "memory_total": 17179869184,
+    "memory_available": 8589934592,
+    "uptime_seconds": 86400,
+    "disks": [
+      {
+        "name": "/",
+        "total": 536870912000,
+        "free": 107374182400
+      }
+    ]
+  }
 }
 ```
 
-Or pass `--tls-cert` and `--tls-key` to the relay. Agents and clients then use `https://fleet.example.com`. The agent turns that into `wss` for `/agent/ws`.
-
-Token and enrollment commands read the database file. They are not a network API.
+The telemetry excludes file contents, environment values, file paths, and command output. Every client with `read` access to that machine can still see hardware, operating-system, capacity, uptime, and current activity values.
 
 ## Connect any MCP client
 
-Put the relay on HTTPS (`https://<host>/mcp`) before a browser or a hosted connector uses it. On the relay host, before you approve the browser prompt:
+A client needs MCP Streamable HTTP support and OAuth discovery for the full flow. Use this URL shape, then complete the client's browser authorization.
 
-```bash
-fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
+```text
+https://relay-host.your-tailnet.ts.net:8787/mcp
 ```
 
-The code is shown once, expires in 15 minutes, and works once. The client adds the server URL. It receives `401` with `WWW-Authenticate` pointing at the protected-resource metadata, discovers this relay's authorization server, and opens `/authorize`. You type the code and tick what that client may do on each machine (`read`, `write`, `shell`, `git`, `transfer`, `browser`, `computer`; `browser` and `computer` start unchecked). The relay then issues a one-hour access token and a rotating refresh token. Both are stored only as SHA-256.
+Create a new one-time approval code before each OAuth login.
 
-There is no client-specific code in the relay. Every client uses the same discovery, dynamic registration, PKCE S256, and resource parameter. Loopback redirect URIs (`http://127.0.0.1`, `http://localhost`, `http://[::1]`) may use any port.
+```bash
+fleet-relay oauth code --db "$HOME/mcp-fleet-relay/data/fleet.db"
+```
 
-| Client | What you add |
+On a fresh `/authorize` request, each current machine starts with `read`, `write`, `shell`, `git`, and `transfer` checked. `browser` and `computer` start unchecked. The `*` row starts unchecked. If a submitted approval code is invalid, the page retains the submitted selections that remain supported, including a supported empty selection. Recheck every machine, capability, and the `*` row before approval. `list_machines` needs no capability grant.
+
+| Capability | Tools |
 | --- | --- |
-| ChatGPT, Claude.ai | Custom connector / app URL `https://<host>/mcp`. The site opens the approval page. |
-| Claude Code | `claude mcp add --transport http fleet https://<host>/mcp`, then `/mcp` in the session (or `claude mcp login fleet`). |
-| OpenCode | `opencode mcp add fleet --url https://<host>/mcp`, then `opencode mcp auth fleet`. |
-| Pi | `pi mcp add fleet --url https://<host>/mcp`, then `pi mcp login fleet`. Pi uses dynamic registration when the server does not advertise client-id metadata documents. |
-| Gemini CLI | `gemini mcp add --transport http fleet https://<host>/mcp`. A 401 starts the browser flow. |
-| Codex CLI | `codex mcp add fleet --url https://<host>/mcp`, then `codex mcp login fleet`. |
-| Cursor | In `~/.cursor/mcp.json` or `.cursor/mcp.json`: `{"mcpServers":{"fleet":{"url":"https://<host>/mcp"}}}`. Cursor registers a public client and uses PKCE. |
-| Windsurf / Cascade | In the MCP config file: `{"mcpServers":{"fleet":{"serverUrl":"https://<host>/mcp"}}}`. Cascade supports OAuth on Streamable HTTP. |
+| `read` | `read_file`, `list_dir`, `search_files` |
+| `write` | `write_file`, `edit_file` |
+| `shell` | commands, jobs, and interactive sessions |
+| `git` | `git_status`, `git_diff` |
+| `transfer` | reading the source and writing the destination with `transfer_file`. The grant must be present on both machines. |
+| `browser` | the configured Playwright browser |
+| `computer` | desktop screenshots and input on supported systems |
 
-Commands above are the ones in each product's current docs: [Claude Code](https://code.claude.com/docs/en/mcp), [OpenCode](https://opencode.ai/docs/mcp-servers/), [Pi](https://docs.pi.dev/latest/mcp), [Gemini CLI](https://geminicli.com/docs/tools/mcp-server/), [Codex](https://learn.chatgpt.com/docs/developer-commands), [Cursor](https://cursor.com/docs/mcp), [Windsurf](https://docs.devin.ai/windsurf/plugins/cascade/mcp). Turn on MFA on the ChatGPT or Claude account that holds the connector, and on the operator account that can read the relay database.
+OAuth access tokens expire after one hour. The refresh token expires after 30 days from its issue time. Each refresh issues a new refresh token with a new 30-day lifetime and retires the old one. Use or replay of a retired refresh token revokes the token family. You can revoke the refresh grant earlier from the relay CLI or dashboard.
 
-VS Code's published MCP config requires `oauth.clientId` for its OAuth object, so a dynamically registered public client is not the documented path. Use a static bearer header instead.
+<details>
+<summary>Static bearer token fallback</summary>
 
-### Fallback: static bearer or mcp-remote
+Use OAuth when the client supports it. A static bearer token is for a client that can send only an HTTP header. Create the smallest useful token.
 
 ```bash
-fleet-relay token create --name cursor --machines laptop --db ./data/fleet.db
-# optional: --ttl 24h, and --grant laptop=read,git to limit capabilities
+fleet-relay token create \
+  --name laptop-read \
+  --machines laptop \
+  --grant laptop=read \
+  --ttl 24h \
+  --db "$HOME/mcp-fleet-relay/data/fleet.db"
 ```
 
-Send `Authorization: Bearer flt_...` on `{relay}/mcp`. Omit `--grant` and the token can use every capability on its machines. `fleet-relay token revoke --name cursor` drops it on the next call.
+The raw token is shown once. Send it as `Authorization: Bearer <token>` on `/mcp`. Do not commit it. An omitted `--grant` gives every capability on the selected machines, so always name the machine and list its capabilities for a new static token.
 
-A client that only speaks stdio can bridge with `mcp-remote`:
+Codex can read a bearer token from an environment variable.
+
+```bash
+export FLEET_TOKEN="<token-shown-once>"
+codex mcp add fleet-static \
+  --url http://127.0.0.1:8787/mcp \
+  --bearer-token-env-var FLEET_TOKEN
+```
+
+A stdio-only client can bridge with `mcp-remote`.
 
 ```json
 {
   "mcpServers": {
     "fleet": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://<host>/mcp", "--header", "Authorization: Bearer flt_..."]
+      "args": [
+        "-y",
+        "mcp-remote",
+        "http://127.0.0.1:8787/mcp",
+        "--header",
+        "Authorization: Bearer <token-shown-once>"
+      ]
     }
   }
 }
 ```
 
+</details>
+
+## Private multi-machine setup
+
+This is the recommended shape for laptops, desktops, and a private home server. The relay listens only on the tailnet. Nothing listens on a public interface.
+
+<details>
+<summary>Set up a private tailnet relay</summary>
+
+Run the relay under its own OS account. Give each agent account only the first working folder and project roots that it needs. Use your platform's user tools to create these accounts.
+
+On the relay host, set generic values for your tailnet. Replace the addresses before you continue.
+
+```bash
+RELAY_HOST="relay-host.your-tailnet.ts.net"
+RELAY_IP="100.64.0.10"
+CLIENT_ONE_IP="100.64.0.11"
+CLIENT_TWO_IP="100.64.0.12"
+mkdir -p "$HOME/mcp-fleet-relay/tls" "$HOME/mcp-fleet-relay/data"
+chmod 700 "$HOME/mcp-fleet-relay"
+cd "$HOME/mcp-fleet-relay/tls"
+umask 077
+tailscale cert "$RELAY_HOST"
+```
+
+Run `fleet-relay` with the tailnet address and the generated certificate. Include every permitted client tailnet address. The relay host's own agent address remains unnecessary unless that account also runs an agent.
+
+```bash
+fleet-relay serve \
+  --listen "${RELAY_IP}:8787" \
+  --public-url "https://${RELAY_HOST}:8787" \
+  --tls-cert "${RELAY_HOST}.crt" \
+  --tls-key "${RELAY_HOST}.key" \
+  --allow "$CLIENT_ONE_IP" \
+  --allow "$CLIENT_TWO_IP" \
+  --db "$HOME/mcp-fleet-relay/data/fleet.db"
+```
+
+On each controlled computer, create the state directory before enrollment and use a dedicated account. The first `--root` is the directory that the client should treat as its working folder.
+
+```bash
+mkdir -p "/path/to/agent/state"
+fleet-agent enroll \
+  --relay "https://relay-host.your-tailnet.ts.net:8787" \
+  --name workstation \
+  --root "/path/to/dedicated/working-folder" \
+  --root "/path/to/project" \
+  --config "/path/to/agent/state/agent.json"
+```
+
+Pair from `/admin/pair`. Stop the foreground agent before installing the user service.
+
+```bash
+fleet-agent service install --config "/path/to/agent/state/agent.json"
+```
+
+Tailscale certificates expire. Renew them before expiry, replace the certificate and key, and restart `fleet-relay`. Keep the private key in a directory that the agent accounts cannot read.
+
+</details>
+
 ## MCP tools
 
-Arguments come from the tool input structs. Regenerate this table with `go run ./tools/gendocs` after changing `internal/relay/catalog.go`.
+<details>
+<summary>Full generated tool reference</summary>
 
 <!-- BEGIN GENERATED TOOLS -->
 | Tool | Arguments | Description |
@@ -183,68 +478,68 @@ Arguments come from the tool input structs. Regenerate this table with `go run .
 | `search_tools` | `query` (string, optional) case-insensitive text matched against the tool name and description; empty lists every visible tool | Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls. |
 <!-- END GENERATED TOOLS -->
 
-Paths and command working directories must resolve inside an allowed root. `run_command` and `start_job` still run a shell (`sh -c`, or `cmd /C` on Windows) as the agent user.
+</details>
 
-`search_tools` lists the tools this client can call. `query` matches the name and the description. A missing `catalog.json` shows every tool under its catalog name. `fleet-relay catalog hide --name git_diff` removes that name from the list, and `fleet-relay catalog alias --name run_command --as sh` adds `sh` as another name for the same handler. Restart `fleet-relay serve` after editing the file. `catalog search` includes hidden tools; `search_tools` does not. An alias is stored in the audit log under the catalog tool it calls.
+## Configuration and CLI reference
 
-```json
-{
-  "hide": ["git_diff"],
-  "alias": {"sh": "run_command"}
-}
-```
+The quickstart uses only loopback listener flags. This reference lists every released CLI flag and the service locations.
 
-## Configuration
+<a id="cli-reference"></a>
+
+<details>
+<summary>Open the full relay, agent, service, and limits reference</summary>
 
 ### fleet-relay
 
+`FLEET_DB` supplies the default database path. An explicit `--db` always wins.
+
 | Command | Flags |
 | --- | --- |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR; omit to allow every source) |
-| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer,browser,computer` (repeatable; omit for every capability), `--db` |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR, omit to allow every source) |
+| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional, `0` means no expiry), `--grant machine=read,write,shell,git,transfer,browser,computer` (repeatable, omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
-| `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
-| `oauth grant list` / `oauth grant revoke` | `--db`; revoke takes `--id` (the access-token id) |
-| `token list` | `--db` |
-| `token revoke` | `--name`, `--db` |
+| `oauth client list` / `oauth client revoke` | `--db`, revoke takes `--id` |
+| `oauth grant list` / `oauth grant revoke` | `--db`, revoke takes `--id` |
+| `token list` / `token revoke` | `--db`, revoke takes `--name` |
 | `enroll create` | `--name`, `--ttl` (default `15m`), `--db` |
 | `devices list` | `--db` |
 | `devices approve` | pairing code, `--db` |
 | `devices revoke` | `--name`, `--db` |
-| `machine list` | `--db` |
-| `machine revoke` | `--name`, `--db` |
+| `machine list` / `machine revoke` | `--db`, revoke takes `--name` |
 | `audit list` | `--limit` (default 50, newest first), `--tool`, `--machine`, `--db` |
-| `catalog list` | `--file` (default `catalog.json` next to `--db`) |
+| `catalog list` | `--file`, `--db` |
 | `catalog search` | `--query`, `--file`, `--db` |
 | `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
-| `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`; unalias takes `--as`; both take `--file` and `--db` |
+| `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`, unalias takes `--as`, both take `--file` and `--db` |
 
-HTTP routes: `POST/GET/DELETE /mcp` (bearer token), `GET /healthz`, `POST /api/v1/enroll`, `GET /agent/ws` (machine credential), `GET /admin` (operator dashboard; sign in with `fleet-relay oauth code`), `GET /.well-known/oauth-protected-resource` and `.../mcp`, `GET /.well-known/oauth-authorization-server`, `GET/POST /authorize`, `POST /token`, `POST /register`, `POST /revoke`.
+HTTP routes include `POST/GET/DELETE /mcp`, `GET /healthz`, `POST /api/v1/enroll`, `GET/POST /api/v1/pair`, `GET /agent/ws`, `GET /admin`, `GET/POST /admin/pair`, the OAuth discovery routes, `/authorize`, `/token`, `/register`, and `/revoke`.
 
-A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every current and future machine. A revoked token name can be created again.
+A name matches `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every current and future machine. Revoke a machine before enrolling the same name again.
 
 ### fleet-agent
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--browser-origin` (repeatable `http`/`https` origin), `--computer-use`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
+| `enroll` | `--relay` (HTTP or HTTPS base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable HTTP or HTTPS origin), `--computer-use`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
 | `run` | `--config`, `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable), `--computer-use` |
-| `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
-| `service start` / `stop` / `restart` | `--config`. Controls the unit `service install` wrote. |
-| `fleet-tray` | `--config`. Menu bar when built with `-tags tray`. `status`, `keep-awake on\|off`, `dashboard`, `logs`, and `service` work without cgo. |
-| `service uninstall` | Removes that unit or task. |
-| `service status` | Prints `installed`, `running`, and `enabled`. |
-| `print-service` | `systemd`, `launchd`, or `task`, optional `--config`. Prints the unit and does not install it. |
+| `service install` | `--config`, writes and loads a user-level systemd unit, launchd agent, or Windows logon task |
+| `service start` / `stop` / `restart` | Controls the installed service or task for the current OS account |
+| `service uninstall` | Removes the installed service or task |
+| `service status` | Prints `installed`, `running`, and `enabled` |
+| `print-service` | `systemd`, `launchd`, or `task`, plus optional `--config`, prints the unit without installing it |
+| `fleet-tray` | `--config`, menu-bar app when built with `-tags tray`, command-line `status`, `keep-awake`, `logs`, and `service` work without cgo |
 
-Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`. One process reads one file. A second agent on the same account needs its own `--config`; `enroll` without `--config` overwrites this file.
+The default config path is `$XDG_CONFIG_HOME` or the OS user config directory, followed by `mcp-fleet/agent.json`. On macOS that is `~/Library/Application Support/mcp-fleet/agent.json`. On Windows it is `%AppData%\mcp-fleet\agent.json`.
+
+One process reads one config file. A second agent on the same OS account needs a separate `--config`. The user service is a singleton for that account, so installing a second service with another config replaces the first service definition.
 
 ```json
 {
-  "relay_url": "https://fleet.example.com",
+  "relay_url": "https://relay-host.your-tailnet.ts.net:8787",
   "name": "laptop",
   "machine_id": "mch_...",
   "credential": "fmc_...",
-  "allowed_roots": ["/home/me/src"],
+  "allowed_roots": ["/srv/project"],
   "denylist": ["*.keystore"],
   "require_approval": false,
   "disable_default_denylist": false,
@@ -252,68 +547,88 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
 }
 ```
 
-`denylist` entries are extra `filepath.Match` patterns on each path component. The default denylist is always applied unless `disable_default_denylist` is true: `.ssh`, `.gnupg`, `.aws`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `*.pem`, `*.key`.
+`denylist` entries are extra `filepath.Match` patterns on each path component. Matching ignores case in the target `v0.5.0` source. The default denylist applies unless `disable_default_denylist` is true. It covers `.ssh`, `.gnupg`, `.aws`, `.env`, `.env.*`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `agent.json`, `agent.json.status`, `*.p12`, `*.pfx`, `*.jks`, `*.pem`, `*.key`, and `*.ppk`.
 
-`docker_sandbox` runs `run_command` and `start_job` in a container instead of as a host shell. File tools stay on the host. The default image is `alpine:3.22` and the default network is `none`. The image must provide `sh`. The container mounts only the allowed roots, drops capabilities, uses a read-only root filesystem, and does not receive the agent process environment. Set `docker_network` to `bridge` when a command needs the network. This is supported on Linux and macOS, and the user who starts the agent must be able to run `docker`.
+The `credential` field is a machine secret. Enrollment writes it in a mode `0600` file on Unix-like systems. Keep that protection after any manual edit and never commit the file.
 
-With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, `start_session`, `session_write`, `kill_session`, the write side of `transfer_file`, `computer_screenshot`, `computer_action`, and mutating `browser` actions (`goto`, `click`, `fill`, `press`, `back`, `reload`) wait for a line `approve <id>` or `deny <id>` on stdin. Read-only file tools and read-only `browser` actions (`snapshot`, `screenshot`, `close`) are not gated. No approver means the action is denied.
+`docker_sandbox` runs `run_command` and `start_job` in a container. File tools stay on the host. The container mounts only the allowed roots, drops capabilities, uses a read-only root filesystem, and does not receive the agent process environment. The default image is `alpine:3.22`, the default network is `none`, and the image must provide `sh`.
 
-`browser_origins` enables the `browser` tool with an exact allow-list of `http://` or `https://` origins, separate from `allowed_roots`. When empty, `browser` is disabled. On first use the agent launches a headless Playwright Node worker (requiring Node.js and `playwright` on that machine) behind an authenticated loopback proxy that enforces exact origin matches, blocks redirects to other origins and non-`http`/`https` schemes, blocks private/link-local IPs unless explicitly configured, and exposes no `eval` action.
+Set `"docker_network": "bridge"` in `agent.json` when a command needs the default Docker network. Start with `--docker-sandbox`, enroll, then edit the generated config. Enrollment without `--docker-network` writes no `docker_network` field, so the default remains `none`. An explicit network connection expands what the command can reach.
 
-`computer_use` is off by default. When enabled, `computer_screenshot` and `computer_action` capture the desktop and send mouse or keyboard events on macOS and Windows (other OSes return unsupported). On macOS the agent needs Screen Recording and Accessibility permissions in System Settings. On Windows it is DPI-aware and remains bounded by UIPI (a standard user agent cannot drive elevated windows). Both tools are gated by `require_approval` and act on the host desktop outside `docker_sandbox`.
+With `require_approval` or `fleet-agent run --approval`, file writes and edits, shell commands and jobs, interactive session starts and input or kill operations, mutating browser actions, desktop screenshots and input wait for `approve <id>` or `deny <id>` on stdin. The first write chunk of a `transfer_file` operation also needs approval on the destination agent when approval is enabled there. A source read needs no separate approval. A user service has no terminal approver, so gated actions are denied. Use Codex-side prompts and narrow grants for unattended operation.
 
-`keep_awake` defaults to on when the field is omitted. `false`, or `fleet-agent run --no-keep-awake`, lets the machine sleep. While a `run_command` or `start_job` is in progress the agent holds one sleep lock for the whole set: `systemd-inhibit` on Linux, `caffeinate` (an IOPMAssertion) on macOS, and `SetThreadExecutionState` on Windows. The lock drops when the last one finishes. A missing tool is logged as `keep-awake unavailable` and the command still runs.
+`browser_origins` enables the Playwright browser tool for exact HTTP or HTTPS origins. A browser call also needs the OAuth or static `browser` grant. Each redirect is checked against the exact origin list, so a hop to another origin fails. A hostname is blocked from resolving to loopback, private, link-local, or other restricted addresses unless you explicitly allow `localhost` or that exact literal IP. `computer_use` is off by default and is available only on supported macOS and Windows hosts.
 
-`fleet-tray` is the menu-bar app. With no arguments it shows connection status, the relay URL, and the device name, and it can start, stop, and restart the user service, open logs, open `/admin`, toggle keep-awake, and install or remove the login service. That window needs cgo: `CGO_ENABLED=1 go build -tags tray -o fleet-tray ./cmd/fleet-tray`. Linux also needs `gcc`, `pkg-config`, `libgtk-3-dev`, and `libayatana-appindicator3-dev`. macOS builds that command with the platform C compiler. The Windows CI runner has no C compiler, so CI builds the command stub there (`go build` without `-tags tray`); the stub still runs `status`, `keep-awake`, `logs`, and `service`. A release archive from the Linux release job includes the real tray only in `linux_amd64`. Darwin and Windows archives do not, because the tray cannot be cross-compiled. `fleet-tray status --config PATH` reads the `<config>.status` file the agent writes while it is connected. The file has the connection, relay URL, and device name, and not the credential.
+`keep_awake` defaults to on. `--no-keep-awake` or `"keep_awake": false` lets the computer sleep while commands and jobs run.
 
-`fleet-agent service install` writes a per-user unit and loads it. `service start`, `stop`, and `restart` control that unit. On Linux that is `~/.config/systemd/user/mcp-fleet-agent.service` via `systemctl --user enable --now`. It starts at login. A machine that boots without a login also needs `loginctl enable-linger $USER`. On macOS it is `~/Library/LaunchAgents/com.mcp-fleet.agent.plist`, loaded with `launchctl bootstrap`, which starts at login. On Windows it is a scheduled task named `mcp-fleet-agent` that runs at logon and restarts after a failure. The agent is not a Windows service program, so Task Scheduler is the login-start mechanism. All three restart after a crash and stay down after a clean exit. `service uninstall` removes the unit. `service status` prints whether it is installed, running, and enabled. `print-service` only prints the text. Examples: [deploy/fleet-agent.service](deploy/fleet-agent.service), [deploy/com.mcp-fleet.agent.plist](deploy/com.mcp-fleet.agent.plist).
+### Service behavior
+
+`fleet-agent service install` starts the agent at login and configures it to restart after a crash. It writes a systemd user unit on Linux, a launchd agent on macOS, or a logon-triggered scheduled task on Windows.
+
+By default on Linux it writes `~/.config/systemd/user/mcp-fleet-agent.service` and enables it with `systemctl --user`. A computer that boots without a graphical login also needs `loginctl enable-linger "$USER"` for the agent account.
+
+On macOS it writes `~/Library/LaunchAgents/com.mcp-fleet.agent.plist` and loads it with `launchctl bootstrap`. On Windows it creates the `mcp-fleet-agent` scheduled task because `fleet-agent` is not a Windows service binary.
+
+The install script writes to a writable prefix and falls back to `$HOME/.local/bin`. The service files live in per-user locations. Administrator access is not part of the normal setup.
 
 ### Limits
 
 | Item | Value |
 | --- | --- |
-| `run_command` timeout | default 60s, max 600s |
-| `start_job` timeout | `0` means none, max 86400s |
+| `run_command` timeout | default 60 seconds, maximum 600 seconds |
+| `start_job` timeout | `0` means none, maximum 86400 seconds |
 | `write_file` body | 1 MiB |
 | `transfer_file` | 64 MiB, 256 KiB chunks |
 | tool text returned to the client | 256 KiB |
 | tool image returned to the client | 1.5 MiB |
 | job log ring | 256 KiB or 2000 lines |
-| heartbeat | every 15s, connection dropped after 45s of silence |
-| enrollment and OAuth attempts | 30 per minute per source IP, counted separately |
+| heartbeat | every 15 seconds, dropped after 45 seconds |
+| enrollment, pairing, and OAuth attempts | separate 30 per minute limits per source IP |
 | OAuth access token | 1 hour |
-| OAuth refresh token | 30 days, rotated on use; reuse revokes the family |
+| OAuth refresh token | 30 days, rotated on use |
 | authorization code | 10 minutes, single use |
 | approval code | 15 minutes, single use |
+| pairing code | 10 minutes, single use |
+
+</details>
 
 ## Security
 
-- Client tokens (`flt_`), refresh tokens (`frt_`), client secrets (`fcs_`), and machine credentials (`fmc_`) are 32 random bytes. Only SHA-256 is stored. Comparison uses `crypto/subtle`. The SQLite file, its `-wal` sidecar, and the agent config are mode `0600`. The data directory is mode `0700`.
-- OAuth access tokens are bound to the MCP resource URL. Static bearer tokens have no audience and no expiry unless `--ttl` is set. An empty capability grant means every capability; a stored grant is enforced per machine on each tool.
-- Redirect URIs registered by a client must be `https`, or `http` on `localhost`, `127.0.0.1`, or `[::1]`. Loopback ports may differ from the registered URI. The approval page accepts only a one-time code from `fleet-relay oauth code`.
-- Turn on MFA for every account that can open the approval page or read the relay database. That is the ChatGPT or Claude account that holds the connector, and the operator account on the machine that runs `fleet-relay`. The relay has no user accounts, so it cannot enforce MFA itself.
-- `--allow` limits which TCP sources can open a connection. A bare address is one host. The check uses the connection address, not `X-Forwarded-For`. When Caddy terminates TLS in front of a loopback relay, the peer is Caddy; put the client restriction on Caddy in that setup, or terminate TLS on `fleet-relay` and set `--allow` there.
-- `--client-ca` requires a client certificate signed by that CA on every TLS connection, including agents and MCP clients. `fleet-agent enroll --tls-cert` and `--tls-key` store the certificate the agent presents. Hosted browser connectors usually cannot present a client certificate. Use `--allow` when those connectors connect to the relay, and use `--client-ca` when every client, including each agent, can present one.
-- `fleet-relay serve` logs an error and keeps going when TLS is off and `--listen` is not a loopback address. The default listen address is `127.0.0.1:8787`.
-- A second agent that presents the same machine credential is rejected with `machine already connected`. The agent that is already registered stays connected. The new process retries later instead of kicking the first socket.
-- On SIGINT or SIGTERM the agent cancels running job process groups, sends the final job status to the relay, then closes the socket and exits 0. A dropped socket that is not a process shutdown does not cancel jobs.
-- Every tool checks the token allow-list. Revocation is a timestamp and applies on the next HTTP request. A revoked machine is dropped on the next heartbeat or tool call. Revoking it from `/admin` closes the live socket immediately. A paused machine stays connected and rejects tool calls until it is resumed.
-- `/admin` is the operator dashboard: devices (online, last seen, OS, arch, version, rename, pause, revoke), OAuth clients and grants, and the audit log. Sign in with `fleet-relay oauth code`. The session cookie is `HttpOnly` and `SameSite=Strict`, and `Secure` on an `https` origin. Posts require the page's CSRF token. Styles and pages are embedded in the relay binary. `/admin` uses the same `--allow` list and client-certificate requirement as the other routes.
-- Enrollment codes are 10 characters from a 32-character alphabet, stored hashed, single-use, and short-lived. `POST /api/v1/enroll` returns the same 401 for a bad, used, or expired code, and for a name that is already enrolled and not revoked. Revoke the machine before enrolling that name again. The relay log has the specific reason.
-- `fleet-agent enroll` without `--code` prints a pairing code and waits up to 10 minutes. The agent generates the device token and sends only its SHA-256 hash. The owner approves the code with `fleet-relay devices approve` or at `/admin/pair` after `fleet-relay oauth code`. The code is single-use, expires in 10 minutes, and pairing attempts are rate-limited. `devices revoke` drops the live socket within a second. `enroll create` plus `--code` still works.
-- `..`, a symlink out of a root, and a sibling directory that only shares a prefix are rejected. Roots themselves are resolved through symlinks, so a macOS `/var` temp dir and a Windows 8.3 temp path still match.
-- `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
-- `run_command`, `start_job`, and `start_session` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. A session is a terminal: output stays on the agent, and `session_read` pages it by byte offset. Windows sessions use a ConPTY. Unix sessions use a kernel pty. With `docker_sandbox`, `run_command` and `start_job` run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.
-- Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
-- `browser` is disabled unless `browser_origins` is set on the agent, separate from `allowed_roots`. Origins are matched exactly; the loopback proxy blocks cross-origin redirects, non-`http`/`https` schemes, and private/link-local IPs unless explicitly listed, and there is no `eval` action. `computer_use` is off by default, requires macOS Screen Recording/Accessibility permissions or stays within Windows UIPI, and both `computer_screenshot` and `computer_action` pass through `require_approval`. On `/authorize`, `browser` and `computer` capabilities start unchecked.
-- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, typed/filled `text` values, URL query strings/userinfo, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. Image bytes are not stored. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name. A call made through an alias is recorded under the catalog tool name.
-- A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.
+- Client tokens (`flt_`), refresh tokens (`frt_`), client secrets (`fcs_`), and machine credentials (`fmc_`) use 32 random bytes. The relay stores SHA-256 hashes. The SQLite file, WAL files, and agent config use mode `0600` on Unix-like systems.
+- OAuth access tokens are bound to the MCP resource URL. Static tokens have no audience and no expiry unless `--ttl` is set. An omitted static grant means every capability, so use `--grant` on every static token.
+- The OAuth approval page starts each current machine with `read`, `write`, `shell`, `git`, and `transfer` checked. Browser and computer start unchecked. The `*` row starts unchecked. Uncheck capabilities the client does not need, then recheck every machine before approval. Leave browser, computer, and `*` off unless they are deliberate.
+- The target `v0.5.0` build can expose system telemetry through `list_machines` with a `read` grant. The sample excludes file contents, paths, environment values, and command output. It can still reveal CPU, OS, memory, disk capacity, uptime, and current activity to every client with `read` on that machine.
+- Pairing codes and approval codes are shown once, stored hashed, and expire. Generate a new code after expiry. A used code cannot be replayed.
+- `--allow` limits TCP source addresses. It does not account for `X-Forwarded-For`. When a reverse proxy terminates TLS, configure source restrictions at that proxy or terminate TLS directly on the relay.
+- `--client-ca` requires a client certificate on every TLS connection, including agents. Hosted browser clients may not support client certificates.
+- File tools resolve paths through the sandbox. The shell tools run as the agent account and can read beyond `--root`. Use a dedicated account, the Docker sandbox where appropriate, narrow grants, and Codex-side prompts.
+- The agent shell account can read the machine credential in its own config. Keep the relay database, TLS key, and owner credentials out of that account's reach. A shell grant is equivalent to that account's operating-system access.
+- `run_command` and `start_job` reject privilege escalation and shutdown commands by checking the command string. Treat that as a guardrail, not a complete sandbox.
+- A second live agent for the same machine is rejected. The relay keeps the connected process and rejects the newcomer.
+- Every tool call creates a redacted audit event. File bodies, environment values, typed text, recognized secret shapes, and structured URL user information, query strings, and fragments are removed. Hostnames and paths can remain, and error text can include paths or constants from command wrappers. Keep secrets out of paths, arguments, and wrapper text.
+- Checksum verification protects download integrity for the selected archive. It does not replace account security for the repository, release workflow, or machine that publishes binaries.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| `fleet-relay` or `fleet-agent` is not found | Add the install directory to `PATH`, or open a new terminal. The source build uses `$HOME/mcp-fleet-demo/bin`. |
+| The pairing code expired | Run `fleet-agent enroll` again without `--code`, then approve the new code within 10 minutes. |
+| The dashboard shows the machine as offline | Confirm terminal 2 is still running `fleet-agent run --config "$HOME/mcp-fleet-demo/agent.json"`. Check the relay URL and TLS trust. |
+| Codex gets an authentication error | Create a new code with `fleet-relay oauth code`, then run `codex mcp login fleet`. Each approval code works once. |
+| Codex cannot reuse the name `fleet` | Check `codex mcp get fleet` before adding a server. If the name exists, use a unique name such as `fleet-demo` for `add`, `login`, and the TOML table. |
+| A tool reports a missing capability | Revoke that grant or client in `/admin/clients`, then log in again with only the required capabilities selected. |
+| `machine already connected` appears | Only one agent process can use a machine name. Stop the foreground process before starting the installed service. |
+| OAuth works but a private hostname does not connect | Confirm both devices are on the tailnet and that the agent trusts the relay certificate. |
+| A v0.5.0 health field is missing | Confirm the target source build is running, `report_system` is true, the agent is online and unpaused, and the client has `read` access to that machine. Older agents omit the fields. |
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): P2P transfer, fan-out, proxying other MCP servers, and the items queued after OAuth.
+[ROADMAP.md](ROADMAP.md) distinguishes `v0.4.0` history, the target `v0.5.0` source snapshot, and later work. P2P transfer, fan-out, upstream MCP proxying, and additional command isolation remain later items.
 
 ## Contributing
+
+Go 1.25 or newer and no cgo are required for the relay and agent.
 
 ```bash
 go test ./...
@@ -321,7 +636,7 @@ go vet ./...
 go run ./tools/gendocs -check
 ```
 
-Adding a tool: extend `Catalog` in `internal/relay/catalog.go`, register the handler, then `go run ./tools/gendocs`. CI runs `-check` and fails if the generated table drifted. See [AGENTS.md](AGENTS.md).
+To add a tool, extend `Catalog` in `internal/relay/catalog.go`, register the handler, then run `go run ./tools/gendocs`. The [CI workflow](.github/workflows/ci.yml) runs `-check` and fails if the generated table drifts. See [AGENTS.md](AGENTS.md).
 
 ## License
 

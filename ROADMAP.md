@@ -1,18 +1,34 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, the optional listener controls (`--allow`, `--client-ca`), the checksum-verified installer (`scripts/install.sh`), the web dashboard at `/admin`, device pairing (`fleet-agent enroll` without `--code`, `fleet-relay devices approve`, `/admin/pair`), `fleet-tray` (a menu-bar app when built with `-tags tray` and cgo), the Playwright `browser` tool (with its own `browser_origins` allow-list), and opt-in macOS and Windows computer use (`computer_screenshot`, `computer_action`). The items below are not.
+## Historical releases through v0.4.0
 
+- OAuth 2.1 for MCP clients, per-machine capability grants, refresh rotation, and optional expiry on static bearer tokens.
+- Device pairing with `fleet-agent enroll` without `--code`, approval from `/admin/pair`, and `fleet-relay devices approve`.
+- A private operator dashboard with devices, OAuth clients, OAuth grants, pause, revoke, rename, and the redacted audit log.
+- `fleet-agent service install` for a systemd user unit, launchd agent, or Windows logon task.
+- File tools, synchronous commands, durable jobs, interactive terminals, relayed file transfer, git tools, and the generated tool catalog.
+- The optional Docker sandbox for `run_command` and `start_job`, `--allow`, `--client-ca`, and the checksum-verified installer.
+- The Playwright `browser` tool and opt-in macOS and Windows desktop controls.
 
-## Later in v0.2
+## Target v0.5.0 source
 
-- **P2P / LAN file transfer.** `transfer_file` already takes a `mode`. Only `relay` is accepted. `p2p` will negotiate a direct path and keep the relay on the signaling path.
-- **Fan-out.** One prompt's tool calls applied to several machines, with a per-machine result.
-- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools, using the same hide and alias catalog.
-- **Telegram and Slack chat bridge.** A chat client as another front end on the same relay.
-- **GitHub ephemeral runners as a device type.** A machine that exists for one job and then goes away.
+`v0.5.0` is the target for this source snapshot. These changes differ from `v0.4.0`. Hosted downloads require an immutable published `v0.5.0` release.
 
-## Later
+- Private dashboard health for connected reporting agents, including system specifications, CPU, memory, disks, uptime, stale samples, and low-disk attention.
+- Dashboard rows for static client tokens with machine scope, capability scope, status, expiry, and last use.
+- Optional heartbeat telemetry from agents with `"report_system": true` in the existing `agent.json`. The default is off, and there is no enrollment CLI flag.
+- Optional `system` and `system_updated_at` fields in `list_machines` for connected, unpaused reporting agents when the client has `read` access to that machine. Older agents omit the fields.
+- A stricter default denylist for agent config, environment files, DSA keys, and additional certificate, key store, and PuTTY key formats. Default and custom patterns match without case.
+- Source ZIP builds need Go 1.25 or newer. Build `./cmd/fleet-relay` and `./cmd/fleet-agent` from the extracted source tree. Hosted downloads require an immutable published `v0.5.0` release.
 
-- Per-command approval that does not need the agent's stdin.
-- A narrower command policy than "the shell as the agent user", beyond the sudo and shutdown block.
+## Next
+
+- **P2P or LAN file transfer.** `transfer_file` accepts only `mode=relay`. A future mode can negotiate a direct path while keeping the relay on the signaling path.
+- **Fan-out.** Apply one prompt's tool calls to several machines with a per-machine result.
+- **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools beside machine tools through the generated catalog.
+- **Telegram and Slack chat bridges.** Use the same relay from another chat front end.
+- **Ephemeral runners.** Register a temporary device type that exists for one job.
+
+- Per-command approval that does not depend on the agent process stdin.
+- A command policy narrower than the current agent-account shell.
 - Stronger cancellation of a synchronous `run_command` when the MCP client disconnects. Today the command runs until it exits or its timeout, and the output is discarded if the client is gone. `start_job` is the path that is meant to outlive the chat.

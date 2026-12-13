@@ -4,6 +4,8 @@ The relay is the MCP resource server and its own OAuth 2.1 authorization server.
 
 Static bearer tokens stay for clients that can only send a header. They are rows in the same `tokens` table.
 
+`v0.4.0` contains the core OAuth flow. The target `v0.5.0` source adds static-token visibility and system health to the operator dashboard. The `v0.5.0` changes are called out separately.
+
 ## Discovery
 
 A call to `/mcp` without a bearer token returns `401` and:
@@ -25,11 +27,15 @@ Set `--public-url https://fleet.example.com` when a reverse proxy terminates TLS
 
 ## What the operator does
 
+Pair the computer first. `fleet-agent enroll` without `--code` prints a device pairing code. Approve that code with `fleet-relay devices approve CODE` or from `/admin/pair`. The device code expires in 10 minutes and works once.
+
+Then create the client approval code.
+
 ```bash
 fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
 ```
 
-The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and ticks capabilities per machine:
+The client approval code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and chooses capabilities per machine. Each current machine starts with `read`, `write`, `shell`, `git`, and `transfer` checked. `browser`, `computer`, and the `*` row start unchecked.
 
 | Capability | Tools |
 | --- | --- |
@@ -41,15 +47,29 @@ The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On th
 | `browser` | `browser` (unchecked by default on `/authorize`) |
 | `computer` | `computer_screenshot`, `computer_action` (unchecked by default on `/authorize`) |
 
-`list_machines` needs no capability. On `/authorize`, `browser` and `computer` start unchecked so operators grant them explicitly. A static token created without `--grant` still has every capability. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` drops the client and every grant it issued.
+`list_machines` works without a capability grant. Uncheck every capability the client does not need on each machine. Leave `*` unchecked unless access to every current and future machine is deliberate. Before approval, recheck every machine and capability.
+
+If the approval code is invalid, retry keeps the submitted selections that are still supported. A supported empty selection remains empty. Enter a current one-time code and retry. A completely new request, including one made because the request itself expired, starts each current machine with the five default capabilities checked.
+
+Start with `read` on one machine. Add `write` after checking the agent root. Add `transfer` to both ends only for an intended machine-to-machine file flow. Add `git` or `shell` only when the task needs them.
+
+Shell tools run as the agent OS account. That account can read its `agent.json` and machine credential. Keep owner credentials, the relay database, and TLS private keys out of the agent account, and use a separate account for the relay.
+
+A static token created without `--grant` has every capability on its selected machines. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` removes the client and every grant it issued.
+
+### Changes in target v0.5.0
+
+The current source tree adds optional system reporting to agent heartbeats. It is off by default. When enabled, a connected and unpaused reporting agent includes `system` and `system_updated_at` in `list_machines` for clients with `read` access to that machine. `read` is enough to inspect CPU, memory, disk, uptime, and health without granting `shell`.
+
+Older agents omit the telemetry fields.
 
 ## What the client does
 
 1. Register with `token_endpoint_auth_method=none` (the default here) or `client_secret_basic` / `client_secret_post`. Public clients get no secret. PKCE S256 is required either way.
 2. Open `/authorize` with `response_type=code`, `code_challenge_method=S256`, and `resource` set to the MCP URL (RFC 8707).
 3. Exchange the code at `/token` with the same `redirect_uri`, `resource`, and `code_verifier`.
-4. Send `Authorization: Bearer flt_...` to `/mcp`. The token expires in one hour and is bound to that resource URL.
-5. Refresh with `grant_type=refresh_token`. The refresh token rotates. Presenting a used refresh token revokes the whole family.
+4. Send `Authorization: Bearer flt_...` to `/mcp`. The access token expires in one hour and is bound to that resource URL.
+5. Refresh with `grant_type=refresh_token`. A refresh token expires 30 days after issue. A refresh issues a new token with a new lifetime and retires the old one. Presenting a used refresh token revokes the whole family. A previously issued refresh token remains revocable before its expiry.
 
 Redirect URIs must match a registered URI. `https` is exact. `http` is allowed only for `localhost`, `127.0.0.1`, and `[::1]`, and the port may differ (RFC 8252). The authorization response includes `iss` (RFC 9207).
 
@@ -57,17 +77,23 @@ Authorization, token, registration, and revocation are limited to 30 requests a 
 
 ## Clients
 
-The commands are in the README section [Connect any MCP client](../README.md#connect-any-mcp-client). ChatGPT, Claude.ai, Claude Code, OpenCode, Pi, Gemini CLI, Codex, and Cursor use this flow. VS Code's documented OAuth object requires a pre-registered `oauth.clientId`, so that editor uses a static bearer token. A stdio-only client can use `mcp-remote` with the same bearer header.
+The generic MCP URL setup is in the README section [Connect any MCP client](../README.md#connect-any-mcp-client). A client that supports MCP Streamable HTTP and OAuth discovery can use this flow. A client that can send only a static bearer header can use a token. The end-to-end script verifies an `mcp-remote` bridge.
 
-Turn on MFA on the ChatGPT or Claude account that is allowed to complete the approval page, and on the operator account that can read the relay database. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls; see the README security section.
+Protect the browser account that can reach the approval page and the relay owner account with MFA where the provider supports it. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls. See the [README security section](../README.md#security).
 
 ## Dashboard
 
-`/admin` is the operator dashboard. It is served by `fleet-relay` from files embedded in the binary. Sign-in uses a one-time code from `fleet-relay oauth code`, the same code the MCP approval page accepts. The code is stored as a SHA-256 hash and works once. A successful sign-in sets an `HttpOnly` `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` when the relay origin is `https`. Each later POST carries the CSRF token from the page and must come from that origin. The dashboard lists devices, OAuth clients, grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay. The same session opens `/admin/pair`.
+`/admin` is the operator dashboard. It is served by `fleet-relay` from files embedded in the binary. Access uses a one-time code from `fleet-relay oauth code`, the same code the MCP approval page accepts. The code is stored as a SHA-256 hash and works once. A successful login sets an `HttpOnly` `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` when the relay origin is `https`. Each later POST carries the CSRF token from the page and must come from that origin.
+
+The `v0.4.0` dashboard listed devices, OAuth clients, OAuth grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay. The same session opens `/admin/pair`.
+
+The target `v0.5.0` source adds authenticated device-health views and rows for static bearer-token grants. A static token row identifies the token, its machine and capability scope, status, expiry, and last use. The raw token remains unavailable.
 
 ## Device pairing
 
-`fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or by signing in at `/admin/pair` with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked; the running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
+`fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or at `/admin/pair` after a dashboard login with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked. The running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
+
+To enable target `v0.5.0` system reporting, stop the agent and set `"report_system": true` in the existing `agent.json`. Preserve the credential, machine identity, and roots, keep the file protected with mode `0600` on Unix-like systems, and restart the agent. The [README changes since v0.4.0](../README.md#changes-since-v040) include a standard-library script that updates the existing file without printing the credential. This setting has no enrollment CLI flag. Do not enroll again.
 
 ## Out of this cut
 

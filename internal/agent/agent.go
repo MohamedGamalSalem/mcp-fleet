@@ -33,6 +33,9 @@ type Agent struct {
 	sess       *peer.Session
 	httpClient *http.Client
 
+	systemSampler func(context.Context) *protocol.SystemStats
+	sampleMu      sync.Mutex
+
 	ready     chan struct{}
 	readyOnce sync.Once
 }
@@ -89,6 +92,10 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 		jobs.awake.w = platformWaker()
 		jobs.awake.note = func(msg string) { log.Info(msg) }
 	}
+	var systemSampler func(context.Context) *protocol.SystemStats
+	if cfg.ReportSystem {
+		systemSampler = newSystemSampler()
+	}
 	a := &Agent{
 		Config: cfg,
 		Log:    log,
@@ -102,7 +109,8 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 			Browser:         browser,
 			Computer:        computer,
 		},
-		ready: make(chan struct{}),
+		systemSampler: systemSampler,
+		ready:         make(chan struct{}),
 	}
 	a.exec.OnJob = a.emitJob
 	a.exec.OnSession = a.emitSession
@@ -240,13 +248,15 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 		a.sendSession(ctx, ev)
 	}
-	go a.heartbeat(ctx, sess)
+	go a.heartbeat(sessCtx, sess)
 	return <-serveErr
 }
 
 func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
-	t := time.NewTicker(limits.HeartbeatInterval)
+	t := time.NewTimer(0)
 	defer t.Stop()
+	sampled := make(chan *protocol.SystemStats, 1)
+	sampling := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -255,11 +265,50 @@ func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
 			return
 		case <-t.C:
 			a.exec.reapStaleTransfers()
-			nctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_ = sess.Notify(nctx, protocol.TypeHeartbeat, protocol.Heartbeat{Unix: time.Now().Unix()})
-			cancel()
+			a.notifyHeartbeat(ctx, sess, nil)
+			if a.systemSampler != nil && !sampling {
+				sampling = true
+				sampleCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				sampler := a.systemSampler
+				go func() {
+					defer cancel()
+					a.sampleMu.Lock()
+					stats := sampler(sampleCtx)
+					a.sampleMu.Unlock()
+					sampled <- boundedSystemStats(stats)
+				}()
+			}
+			t.Reset(limits.HeartbeatInterval)
+		case stats := <-sampled:
+			sampling = false
+			if stats != nil {
+				a.notifyHeartbeat(ctx, sess, stats)
+			}
 		}
 	}
+}
+
+func (a *Agent) notifyHeartbeat(ctx context.Context, sess *peer.Session, stats *protocol.SystemStats) {
+	nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	_ = sess.Notify(nctx, protocol.TypeHeartbeat, protocol.Heartbeat{
+		Unix:   time.Now().Unix(),
+		System: stats,
+	})
+}
+
+func boundedSystemStats(stats *protocol.SystemStats) *protocol.SystemStats {
+	if stats == nil {
+		return nil
+	}
+	out := *stats
+	out.CPUModel = limits.Truncate(strings.ToValidUTF8(stats.CPUModel, ""), 256)
+	out.OSVersion = limits.Truncate(strings.ToValidUTF8(stats.OSVersion, ""), 256)
+	out.Disks = append([]protocol.DiskStats(nil), stats.Disks...)
+	if len(out.Disks) > 32 {
+		out.Disks = out.Disks[:32]
+	}
+	return &out
 }
 
 func (a *Agent) emitSession(ev protocol.SessionEvent) {

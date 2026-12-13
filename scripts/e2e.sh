@@ -7,11 +7,16 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 RUN=$(mktemp -d)
+PROJECT="mcp-fleet-e2e-$(basename "$RUN" | tr '[:upper:]' '[:lower:]')"
 LOG=$RUN/logs
 mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
+compose() {
+  $DOCKER compose --project-name "$PROJECT" \
+    -f "$ROOT/docker-compose.yml" -f "$RUN/compose.override.yml" "$@"
+}
 cleanup() {
   if [[ -n "${DOCKER:-}" ]]; then
-    $DOCKER compose down -v >/dev/null 2>&1 || true
+    compose down -v >/dev/null 2>&1 || true
   fi
   for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent e2e-pair; do
     tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
@@ -556,9 +561,9 @@ echo "== docker + caddy =="
 "${TMUX[@]}" kill-session -t e2e-relay >/dev/null 2>&1 || true
 "${TMUX[@]}" kill-session -t e2e-work >/dev/null 2>&1 || true
 if docker info >/dev/null 2>&1; then
-  DOCKER=docker
+  DOCKER_COMMAND=docker
 elif sudo docker info >/dev/null 2>&1; then
-  DOCKER="sudo docker"
+  DOCKER_COMMAND="sudo docker"
 else
   echo "docker is required" >&2
   exit 1
@@ -568,10 +573,11 @@ services:
   relay:
     command: ["serve", "--listen", ":8787", "--db", "/data/fleet.db", "--public-url", "https://localhost:8443"]
 EOF
-$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down -v >/dev/null 2>&1 || true
-$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" up --build -d
+DOCKER=$DOCKER_COMMAND
+compose down -v >/dev/null 2>&1 || true
+compose up --build -d
 for _ in $(seq 1 40); do
-  $DOCKER compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true
+  compose logs --no-color > "$LOG/compose.log" 2>/dev/null || true
   grep -q 'TLS is off' "$LOG/compose.log" && break
   sleep 0.3
 done
@@ -616,9 +622,9 @@ if [[ "$ready" != "1" ]]; then
   exit 1
 fi
 curl -fsS --cacert "$CA" https://localhost:8443/.well-known/oauth-authorization-server | grep -q '"code_challenge_methods_supported"'
-$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
+compose exec -T relay fleet-relay enroll create --name laptop --db /data/fleet.db > "$LOG/compose-enroll.txt"
 grep -q 'enrollment code:' "$LOG/compose-enroll.txt"
-$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
+compose exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
 WEB_CODE=$(sed -n 's/^approval code: //p' "$LOG/compose-approval.txt")
 echo "== fake web connector =="
 (cd "$ROOT/scripts/fake-web-client" && go mod tidy && go run . \
@@ -628,6 +634,6 @@ echo "== fake web connector =="
   --listen 127.0.0.1:9099 \
   --approval "$WEB_CODE" \
   --machine laptop)
-$DOCKER compose -f docker-compose.yml -f "$RUN/compose.override.yml" down
+compose down
 DOCKER=""
 echo "e2e ok"

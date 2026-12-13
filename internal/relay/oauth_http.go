@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -251,12 +252,10 @@ func (s *Server) showAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	machines, _ := s.Store.ListMachines()
-	var names []string
-	for _, m := range machines {
-		if m.RevokedAt == nil {
-			names = append(names, m.Name)
-		}
+	names, err := s.consentMachines()
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 	s.renderConsent(w, consentData{
 		ClientName: client.Name,
@@ -282,40 +281,34 @@ func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown client", http.StatusBadRequest)
 		return
 	}
+	names, err := s.consentMachines()
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
 	grants := map[string][]string{}
-	for _, item := range r.Form["grant"] {
+	var invalidGrant bool
+	for _, item := range r.PostForm["grant"] {
 		machine, caps, err := fleetoauth.ParseGrantSpec(strings.ReplaceAll(item, ":", "="))
-		if err != nil {
-			s.renderConsent(w, consentData{ClientName: client.Name, RequestID: pending.ID, Error: "choose a known capability"})
-			return
+		if err != nil || (machine != "*" && !slices.Contains(names, machine)) {
+			invalidGrant = true
+			continue
 		}
 		grants[machine] = append(grants[machine], caps...)
 	}
-	if len(grants) == 0 {
-		machines, _ := s.Store.ListMachines()
-		var names []string
-		for _, m := range machines {
-			if m.RevokedAt == nil {
-				names = append(names, m.Name)
-			}
-		}
-		s.renderConsent(w, consentData{
-			ClientName: client.Name, RequestID: pending.ID, Machines: names, Caps: fleetoauth.KnownCaps,
-			Error: "select at least one capability",
-		})
-		return
+	var message string
+	switch {
+	case invalidGrant:
+		message = "choose a known machine and capability from the list"
+	case len(grants) == 0:
+		message = "select at least one capability"
+	case s.Store.ConsumeApproval(r.FormValue("code")) != nil:
+		message = "approval code was not accepted. Your machine and capability selections are preserved. Enter a current one-time approval code and retry."
 	}
-	if err := s.Store.ConsumeApproval(r.FormValue("code")); err != nil {
-		machines, _ := s.Store.ListMachines()
-		var names []string
-		for _, m := range machines {
-			if m.RevokedAt == nil {
-				names = append(names, m.Name)
-			}
-		}
+	if message != "" {
 		s.renderConsent(w, consentData{
 			ClientName: client.Name, RequestID: pending.ID, Machines: names, Caps: fleetoauth.KnownCaps,
-			Error: "approval code was not accepted",
+			Selected: grants, Error: message,
 		})
 		return
 	}
@@ -512,17 +505,37 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func (s *Server) consentMachines() ([]string, error) {
+	machines, err := s.Store.ListMachines()
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, m := range machines {
+		if m.RevokedAt == nil {
+			names = append(names, m.Name)
+		}
+	}
+	return names, nil
+}
+
 type consentData struct {
 	ClientName string
 	RequestID  string
 	Machines   []string
 	Caps       []string
+	Selected   map[string][]string // nil on GET, possibly empty on POST
 	Error      string
 }
 
-var consentTmpl = template.Must(template.New("consent").Funcs(template.FuncMap{
-	"defaultChecked": fleetoauth.DefaultCheckedCap,
-}).Parse(`<!DOCTYPE html>
+func (d consentData) Checked(machine, capability string) bool {
+	if d.Selected == nil {
+		return machine != "*" && fleetoauth.DefaultCheckedCap(capability)
+	}
+	return slices.Contains(d.Selected[machine], capability)
+}
+
+var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -550,14 +563,14 @@ code { font-family: ui-monospace, monospace; }
 <legend>{{.}}</legend>
 {{$m := .}}
 {{range $.Caps}}
-<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if defaultChecked .}} checked{{end}}> {{.}}</label>
+<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if $.Checked $m .}} checked{{end}}> {{.}}</label>
 {{end}}
 </fieldset>
 {{end}}
 <fieldset>
 <legend>all current and future machines</legend>
 {{range .Caps}}
-<label><input type="checkbox" name="grant" value="*:{{.}}"> {{.}}</label>
+<label><input type="checkbox" name="grant" value="*:{{.}}"{{if $.Checked "*" .}} checked{{end}}> {{.}}</label>
 {{end}}
 </fieldset>
 <button type="submit">Allow</button>

@@ -3,11 +3,14 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/auth"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/protocol"
 )
 
@@ -19,13 +22,25 @@ type Caller interface {
 
 // Hub routes calls to the current socket for a machine name.
 type Hub struct {
-	mu    sync.Mutex
-	conns map[string]Caller
+	mu      sync.Mutex
+	conns   map[string]Caller
+	systems map[string]systemSample
+	valid   func(machineID string, credHash []byte) bool
+}
+
+type systemSample struct {
+	caller   Caller
+	credHash []byte
+	stats    *protocol.SystemStats
+	received time.Time
 }
 
 // NewHub returns an empty hub.
 func NewHub() *Hub {
-	return &Hub{conns: map[string]Caller{}}
+	return &Hub{
+		conns:   map[string]Caller{},
+		systems: map[string]systemSample{},
+	}
 }
 
 // Add registers c as the connection for name.
@@ -50,11 +65,13 @@ func (h *Hub) Remove(name string, c Caller) {
 	defer h.mu.Unlock()
 	if h.conns[name] == c {
 		delete(h.conns, name)
+		h.removeSystemStatsLocked(c)
 		return
 	}
 	for k, cur := range h.conns {
 		if cur == c {
 			delete(h.conns, k)
+			h.removeSystemStatsLocked(c)
 			return
 		}
 	}
@@ -82,6 +99,7 @@ func (h *Hub) Close(name string) {
 	h.mu.Lock()
 	c := h.conns[name]
 	delete(h.conns, name)
+	h.removeSystemStatsLocked(c)
 	h.mu.Unlock()
 	if c != nil {
 		c.Close()
@@ -103,12 +121,91 @@ func (h *Hub) Has(c Caller) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.hasCallerLocked(c)
+}
+
+func (h *Hub) cacheSystemStats(machineID string, c Caller, credHash []byte, stats *protocol.SystemStats) bool {
+	if machineID == "" || c == nil || len(credHash) == 0 || stats == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.hasCallerLocked(c) {
+		return false
+	}
+	h.systems[machineID] = systemSample{
+		caller:   c,
+		credHash: bytes.Clone(credHash),
+		stats:    cloneSystemStats(stats),
+		received: time.Now(),
+	}
+	return true
+}
+
+func (h *Hub) clearSystemStats(machineID string, c Caller) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if sample, ok := h.systems[machineID]; ok && sample.caller == c {
+		delete(h.systems, machineID)
+	}
+}
+
+// SystemStats returns a copy of the latest live sample for machineID.
+func (h *Hub) SystemStats(machineID string) (*protocol.SystemStats, time.Time) {
+	h.mu.Lock()
+	checked, ok := h.systems[machineID]
+	valid := h.valid
+	h.mu.Unlock()
+	if !ok || checked.stats == nil {
+		return nil, time.Time{}
+	}
+	if valid != nil && !valid(machineID, checked.credHash) {
+		return nil, time.Time{}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sample, ok := h.systems[machineID]
+	if !ok || sample.stats == nil || !h.hasCallerLocked(sample.caller) {
+		return nil, time.Time{}
+	}
+	// Only the authenticated connection checked outside the lock may refresh the sample.
+	if sample.caller != checked.caller || !auth.SecretEqual(sample.credHash, checked.credHash) {
+		return nil, time.Time{}
+	}
+	return cloneSystemStats(sample.stats), sample.received
+}
+
+func (h *Hub) hasCallerLocked(c Caller) bool {
+	if c == nil {
+		return false
+	}
 	for _, cur := range h.conns {
 		if cur == c {
 			return true
 		}
 	}
 	return false
+}
+
+func (h *Hub) removeSystemStatsLocked(c Caller) {
+	for id, sample := range h.systems {
+		if sample.caller == c {
+			delete(h.systems, id)
+		}
+	}
+}
+
+func cloneSystemStats(stats *protocol.SystemStats) *protocol.SystemStats {
+	if stats == nil {
+		return nil
+	}
+	out := *stats
+	if stats.CPUPercent != nil {
+		percent := *stats.CPUPercent
+		out.CPUPercent = &percent
+	}
+	out.Disks = append([]protocol.DiskStats(nil), stats.Disks...)
+	return &out
 }
 
 // Call sends payload to machine and decodes the reply into out.

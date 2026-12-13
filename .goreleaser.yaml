@@ -15,6 +15,8 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X github.com/MohamedGamalSalem/mcp-fleet/internal/version.Version={{ .Version }}
   - id: fleet-agent
@@ -29,13 +31,18 @@ builds:
     goarch:
       - amd64
       - arm64
+    flags:
+      - -trimpath
     ldflags:
       - -s -w -X github.com/MohamedGamalSalem/mcp-fleet/internal/version.Version={{ .Version }}
   - id: fleet-tray
     main: ./cmd/fleet-tray
     binary: fleet-tray
     flags:
+      - -trimpath
       - -tags=tray
+    ldflags:
+      - -s -w
     env:
       - CGO_ENABLED=1
     goos:
@@ -47,10 +54,17 @@ archives:
   - id: archive
     ids: [fleet-relay, fleet-agent]
     files:
-      - "license*"
-      - "LICENSE*"
-      - "readme*"
-      - "README*"
+      - LICENSE
+      - README.md
+      - assets/logo.png
+      - assets/logo-dark.png
+      - assets/dashboard.png
+      - docs/oauth.md
+      - docs/testing/e2e-v0.5.0.md
+      - ROADMAP.md
+      - go.mod
+      - AGENTS.md
+      - .github/workflows/ci.yml
       - "changelog*"
       - "CHANGELOG*"
       # Bundle the native tray only where its build exists.

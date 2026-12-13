@@ -95,15 +95,19 @@ func (s *Server) registerTools() {
 }
 
 type listOut struct {
-	Name     string     `json:"name"`
-	Online   bool       `json:"online"`
-	Paused   bool       `json:"paused"`
-	OS       string     `json:"os,omitempty"`
-	Arch     string     `json:"arch,omitempty"`
-	Version  string     `json:"version,omitempty"`
-	Hostname string     `json:"hostname,omitempty"`
-	LastSeen *time.Time `json:"last_seen,omitempty"`
+	Name            string                `json:"name"`
+	Online          bool                  `json:"online"`
+	Paused          bool                  `json:"paused"`
+	OS              string                `json:"os,omitempty"`
+	Arch            string                `json:"arch,omitempty"`
+	Version         string                `json:"version,omitempty"`
+	Hostname        string                `json:"hostname,omitempty"`
+	LastSeen        *time.Time            `json:"last_seen,omitempty"`
+	System          *protocol.SystemStats `json:"system,omitempty"`
+	SystemUpdatedAt *time.Time            `json:"system_updated_at,omitempty"`
 }
+
+const systemStatsFreshFor = 45 * time.Second
 
 func (s *Server) toolListMachines(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
 	info := tokenInfo(ctx, req)
@@ -128,7 +132,7 @@ func (s *Server) toolListMachines(ctx context.Context, req *mcp.CallToolRequest,
 			if m.RevokedAt != nil {
 				continue
 			}
-			rows = append(rows, machineRow(s, m))
+			rows = append(rows, s.machineRow(ctx, req, m))
 		}
 	} else {
 		for _, name := range allow {
@@ -140,7 +144,7 @@ func (s *Server) toolListMachines(ctx context.Context, req *mcp.CallToolRequest,
 			if m.RevokedAt != nil {
 				continue
 			}
-			rows = append(rows, machineRow(s, m))
+			rows = append(rows, s.machineRow(ctx, req, m))
 		}
 	}
 	if rows == nil {
@@ -153,10 +157,11 @@ func (s *Server) toolListMachines(ctx context.Context, req *mcp.CallToolRequest,
 	return textResult(string(body))
 }
 
-func machineRow(s *Server, m store.Machine) listOut {
-	return listOut{
+func (s *Server) machineRow(ctx context.Context, req *mcp.CallToolRequest, m store.Machine) listOut {
+	online := s.Hub.Online(m.Name)
+	row := listOut{
 		Name:     m.Name,
-		Online:   s.Hub.Online(m.Name),
+		Online:   online,
 		Paused:   m.PausedAt != nil,
 		OS:       m.OS,
 		Arch:     m.Arch,
@@ -164,6 +169,20 @@ func machineRow(s *Server, m store.Machine) listOut {
 		Hostname: m.Hostname,
 		LastSeen: m.LastSeen,
 	}
+	if !online || m.PausedAt != nil || m.RevokedAt != nil {
+		return row
+	}
+	if err := s.authorize(ctx, req, m.Name, CapRead); err != nil {
+		return row
+	}
+	stats, updated := s.Hub.SystemStats(m.ID)
+	if stats == nil || updated.IsZero() || time.Since(updated) > systemStatsFreshFor {
+		return row
+	}
+	updated = updated.UTC()
+	row.System = stats
+	row.SystemUpdatedAt = &updated
+	return row
 }
 
 type runIn struct {

@@ -4,27 +4,46 @@
 
 mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent`). The relay serves Streamable HTTP MCP at `/mcp`. Agents connect out over WebSocket. The relay stores machines, hashed credentials, and job metadata. It does not store file contents or command output.
 
+`v0.4.0` contains the core relay and agent. The target `v0.5.0` source includes the additions listed under target v0.5.0. Build from a source ZIP while hosted release downloads are unavailable.
+
 ## Docs
 
-- [README](README.md): what it is, quickstart, connect any MCP client, configuration, security
-- [MCP tools](README.md#mcp-tools): generated table of tool names and arguments, including interactive `start_session` terminals
-- [OAuth](docs/oauth.md): one authorization server for every spec-compliant client
-- [Roadmap](ROADMAP.md): what is not in this tree
-- [AGENTS.md](AGENTS.md): repository layout, test commands, the end-to-end check, how to add a tool
+- [README](README.md) covers source builds, a conditional future installation, safe local pairing, Codex setup, private multi-machine setup, configuration, and security.
+- [Quickstart](README.md#quickstart) shows loopback-only pairing and a first read-only task.
+- [Connect any MCP client](README.md#connect-any-mcp-client) explains OAuth and least-privilege capability selection.
+- [Changes since v0.4.0](README.md#changes-since-v040) covers target v0.5.0 dashboard health, static-token rows, and optional system reporting.
+- [MCP tools](README.md#mcp-tools) contains the generated table of tool names and arguments.
+- [OAuth](docs/oauth.md) documents one authorization server for every spec-compliant client.
+- [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) records local checks and pending Linux acceptance.
+- [Roadmap](ROADMAP.md) separates historical releases, target v0.5.0 source, and later work.
+- [AGENTS.md](AGENTS.md) describes the repository layout, test commands, end-to-end check, and how to add a tool.
 
 ## Commands
 
-- `fleet-relay serve --listen 127.0.0.1:8787 --db ./data/fleet.db` (`--allow CIDR`, `--client-ca file` with `--tls-cert`)
-- `fleet-relay oauth code` then the client adds `https://<host>/mcp`, or open `https://<host>/admin` and type that code
-- `fleet-relay token create --name NAME --machines a,b` for a static bearer token
-- `fleet-relay oauth client list` and `fleet-relay oauth grant revoke --id ID`
-- `fleet-relay audit list --db ./data/fleet.db` (redacted tool-call log)
-- `fleet-relay catalog list` and `fleet-relay catalog hide --name TOOL` / `catalog alias --name TOOL --as ALIAS` (restart serve to apply; clients call `search_tools`)
-- `fleet-relay enroll create --name MACHINE`
-- `fleet-agent enroll --relay URL --name NAME --root DIR` (`--code` uses a pre-shared enrollment code; without it, approve the printed code with `fleet-relay devices approve`; `--browser-origin`, `--computer-use`, `--docker-sandbox`, and `--tls-cert`/`--tls-key` still apply)
-- `curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh` (checks `checksums.txt` before install)
-- `fleet-agent run` (`--no-keep-awake` leaves sleep enabled; `--browser-origin` and `--computer-use` enable browser and desktop tools)
-- `fleet-agent service install|uninstall|start|stop|restart|status` (systemd user unit, launchd agent, or Windows logon task)
-- `fleet-tray status --config PATH` (menu bar needs `CGO_ENABLED=1 go build -tags tray`; Linux also needs GTK and libayatana-appindicator)
+- `fleet-relay serve --listen 127.0.0.1:8787 --public-url http://127.0.0.1:8787 --allow 127.0.0.1 --db PATH`
+- `fleet-agent enroll --relay URL --name NAME --root DIR --config PATH` prints a pairing code when `--code` is omitted
+- `fleet-relay devices approve --db PATH CODE` approves a device pairing code
+- `fleet-agent run --config PATH` keeps the outbound socket connected
+- `fleet-relay oauth code --db PATH` creates a one-time dashboard or MCP approval code
+- `codex mcp get fleet` checks for an existing Codex entry before adding or replacing a server
+- Create the one-time approval code before `codex mcp add fleet --url URL`. Codex may start OAuth immediately. Run `codex mcp login fleet` if login does not start or when reconnecting.
+- A fresh OAuth approval checks `read`, `write`, `shell`, `git`, and `transfer` on each current machine. `browser`, `computer`, and `*` are unchecked. Uncheck all unneeded capabilities. An invalid approval code retry keeps submitted selections that remain supported, including a supported empty selection. A completely new request starts with the five defaults.
+- `fleet-relay token create --name NAME --machines MACHINE --grant MACHINE=read --ttl 24h --db PATH` creates a least-privilege static token
+- `fleet-relay oauth client list`, `oauth grant list`, `token list`, and `audit list` inspect operator state
+- `fleet-agent service install --config PATH` installs one user service or logon task for the current OS account
+- `fleet-tray status --config PATH` reads agent connection status in release builds that include the tray
+
+## Target v0.5.0
+
+- Set `"report_system": true` in the existing `agent.json` to report system health. The default is false and there is no enrollment CLI flag.
+- With `read` access, `list_machines` can include `system` and `system_updated_at` for connected, unpaused reporting agents.
+- The authenticated `/admin` view adds health cards and static client-token grants without exposing raw token values.
+- Older agents omit the telemetry fields. Shell access is not required to read the fields through `list_machines`.
+- The target `v0.5.0` default denylist adds `.env`, `.env.*`, `id_dsa`, `agent.json`, `agent.json.status`, `*.p12`, `*.pfx`, `*.jks`, and `*.ppk`. Default and custom patterns match without case.
+- Hosted downloads become available only after publication of an immutable `v0.5.0` release.
+
+## Development
+
 - `go test ./...`
+- `go vet ./...`
 - `go run ./tools/gendocs`

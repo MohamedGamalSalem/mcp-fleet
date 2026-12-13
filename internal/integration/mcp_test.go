@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -342,6 +343,122 @@ func TestRelayAndAgentThroughMCP(t *testing.T) {
 			t.Fatal("revoked token was still accepted")
 		}
 	})
+}
+
+func TestReportedSystemStatsThroughMCP(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("native system stats sampler is not supported on this OS")
+	}
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "fleet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	code, err := st.CreateEnrollment("stats-node", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readToken, _, err := st.CreateTokenGrants(
+		"readonly",
+		[]string{"stats-node"},
+		0,
+		`{"stats-node":["read"]}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noReadToken, _, err := st.CreateTokenGrants(
+		"write-only",
+		[]string{"stats-node"},
+		0,
+		`{"stats-node":["write"]}`,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := relay.New(st, nil)
+	httpSrv := httptest.NewServer(srv.Handler())
+	t.Cleanup(httpSrv.Close)
+
+	root := t.TempDir()
+	_, cred, err := agent.EnrollRemote(context.Background(), httpSrv.URL, code, "stats-node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	startAgentConfig(t, agent.Config{
+		RelayURL:     httpSrv.URL,
+		Name:         "stats-node",
+		Credential:   cred,
+		AllowedRoots: []string{root},
+		ReportSystem: true,
+	})
+
+	readSession := connectMCP(t, httpSrv.URL, readToken)
+	defer readSession.Close()
+	noReadSession := connectMCP(t, httpSrv.URL, noReadToken)
+	defer noReadSession.Close()
+
+	type machineRow struct {
+		Name   string `json:"name"`
+		Online bool   `json:"online"`
+		System *struct {
+			LogicalCPUs int `json:"logical_cpus"`
+		} `json:"system,omitempty"`
+		SystemUpdatedAt *time.Time `json:"system_updated_at,omitempty"`
+	}
+	findMachine := func(session *mcp.ClientSession) machineRow {
+		t.Helper()
+		var rows []machineRow
+		if err := json.Unmarshal([]byte(callOK(t, session, "list_machines", map[string]any{})), &rows); err != nil {
+			t.Fatalf("decode list_machines: %v", err)
+		}
+		for _, row := range rows {
+			if row.Name == "stats-node" {
+				return row
+			}
+		}
+		t.Fatal("stats-node was not listed")
+		return machineRow{}
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	var reported machineRow
+	for {
+		reported = findMachine(readSession)
+		if reported.System != nil && reported.SystemUpdatedAt != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("reporting agent did not expose a fresh system sample")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !reported.Online || reported.System.LogicalCPUs <= 0 {
+		t.Fatalf("reported system sample: online=%v logical_cpus=%d", reported.Online, reported.System.LogicalCPUs)
+	}
+	if age := time.Since(*reported.SystemUpdatedAt); age < 0 || age >= time.Minute {
+		t.Fatalf("system sample age = %v, want fresh data", age)
+	}
+
+	noRead := findMachine(noReadSession)
+	if !noRead.Online {
+		t.Fatal("write-only session sees reporting agent offline")
+	}
+	if noRead.System != nil || noRead.SystemUpdatedAt != nil {
+		t.Fatal("machine without read capability exposed system stats")
+	}
+
+	text, err := callErr(t, readSession, "run_command", map[string]any{
+		"machine": "stats-node",
+		"command": "echo denied",
+		"cwd":     root,
+	})
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "shell") {
+		t.Fatalf("read-only shell call was not denied: err=%v text=%q", err, text)
+	}
 }
 
 func startAgent(t *testing.T, relayURL, name, cred, root string) {

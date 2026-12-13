@@ -80,9 +80,29 @@ type Welcome struct {
 	HeartbeatInterval int    `json:"heartbeat_interval_sec"`
 }
 
-// Heartbeat is a notification. Both sides send it. It carries no workload data.
+// Heartbeat is a notification. Agent heartbeats may include bounded system data.
 type Heartbeat struct {
-	Unix int64 `json:"unix"`
+	Unix   int64        `json:"unix"`
+	System *SystemStats `json:"system,omitempty"`
+}
+
+// SystemStats is bounded, non-identifying host telemetry reported by an agent.
+type SystemStats struct {
+	CPUModel        string      `json:"cpu_model,omitempty"`
+	LogicalCPUs     int         `json:"logical_cpus,omitempty"`
+	OSVersion       string      `json:"os_version,omitempty"`
+	CPUPercent      *float64    `json:"cpu_percent,omitempty"`
+	MemoryTotal     uint64      `json:"memory_total,omitempty"`
+	MemoryAvailable uint64      `json:"memory_available,omitempty"`
+	UptimeSeconds   uint64      `json:"uptime_seconds,omitempty"`
+	Disks           []DiskStats `json:"disks,omitempty"`
+}
+
+// DiskStats reports one filesystem using a root label rather than a path.
+type DiskStats struct {
+	Name  string `json:"name"`
+	Total uint64 `json:"total"`
+	Free  uint64 `json:"free"`
 }
 
 // ToolCall asks the agent to run one local tool.

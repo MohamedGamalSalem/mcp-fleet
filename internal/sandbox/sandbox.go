@@ -22,11 +22,20 @@ func DefaultDenylist() []string {
 		".ssh",
 		".gnupg",
 		".aws",
+		".env",
+		".env.*",
 		"id_rsa",
 		"id_ed25519",
 		"id_ecdsa",
+		"id_dsa",
+		"agent.json",
+		"agent.json.status",
+		"*.p12",
+		"*.pfx",
+		"*.jks",
 		"*.pem",
 		"*.key",
+		"*.ppk",
 	}
 }
 
@@ -137,8 +146,13 @@ func (p Policy) denied(path string) bool {
 		if part == "" {
 			continue
 		}
+		folded := strings.ToLower(part)
 		for _, pat := range p.Denylist {
 			ok, err := filepath.Match(pat, part)
+			if err == nil && ok {
+				return true
+			}
+			ok, err = filepath.Match(strings.ToLower(pat), folded)
 			if err == nil && ok {
 				return true
 			}

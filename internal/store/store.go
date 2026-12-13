@@ -670,6 +670,27 @@ func (s *Store) RevokeToken(name string) error {
 	return nil
 }
 
+// RevokeStaticTokenByID revokes only the active static token shown in the admin form.
+func (s *Store) RevokeStaticTokenByID(id string) error {
+	now := nowMS()
+	res, err := s.db.Exec(
+		`UPDATE tokens SET revoked_at = ?
+		 WHERE id = ? AND client_id = '' AND revoked_at IS NULL
+		   AND (expires_at IS NULL OR expires_at > ?)`, now, id, now,
+	)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // AuthenticateToken checks a bearer token. Revoked tokens fail.
 // A successful check updates last_used_at.
 func (s *Store) AuthenticateToken(raw string) (Token, error) {

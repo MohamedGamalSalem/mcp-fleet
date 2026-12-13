@@ -3,10 +3,13 @@ package relay
 import (
 	"crypto/subtle"
 	"embed"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -17,6 +20,8 @@ import (
 var adminUI embed.FS
 
 const adminCookie = "fleet_admin"
+
+const systemStatsStaleAfter = 45 * time.Second
 
 var adminTemplates = template.Must(template.ParseFS(adminUI, "adminui/admin.html"))
 
@@ -62,7 +67,7 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/admin", "/admin/":
-		s.renderDevices(w, sess, "")
+		s.renderDevices(w, r, sess, "")
 	case "/admin/clients":
 		s.renderClients(w, sess, "")
 	case "/admin/audit":
@@ -186,10 +191,10 @@ func (s *Server) adminPostOK(w http.ResponseWriter, r *http.Request, sess store.
 func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.AdminSession) {
 	fail := func(msg string) {
 		switch r.URL.Path {
-		case "/admin/clients/revoke", "/admin/grants/revoke":
+		case "/admin/clients/revoke", "/admin/grants/revoke", "/admin/tokens/revoke":
 			s.renderClients(w, sess, msg)
 		default:
-			s.renderDevices(w, sess, msg)
+			s.renderDevices(w, r, sess, msg)
 		}
 	}
 	switch r.URL.Path {
@@ -240,6 +245,12 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 			return
 		}
 		http.Redirect(w, r, "/admin/clients", http.StatusSeeOther)
+	case "/admin/tokens/revoke":
+		if err := s.Store.RevokeStaticTokenByID(r.PostForm.Get("token_id")); err != nil {
+			fail(adminErr(err))
+			return
+		}
+		http.Redirect(w, r, "/admin/clients", http.StatusSeeOther)
 	default:
 		http.NotFound(w, r)
 	}
@@ -259,29 +270,70 @@ func adminErr(err error) string {
 }
 
 type adminView struct {
-	Title         string
-	Kind          string
-	CSRF          string
-	Error         string
-	LoggedIn      bool
-	Machines      []adminMachine
-	Clients       []adminClient
-	Grants        []adminGrant
-	Events        []adminEvent
-	FilterTool    string
-	FilterMachine string
+	Title          string
+	Kind           string
+	CSRF           string
+	Error          string
+	LoggedIn       bool
+	Machines       []adminMachine
+	Clients        []adminClient
+	Grants         []adminGrant
+	Events         []adminEvent
+	FilterTool     string
+	FilterMachine  string
+	Show           string
+	MachinesLabel  string
+	MachineCount   int
+	OnlineCount    int
+	OfflineCount   int
+	AttentionCount int
+	SetupURL       string
+	RefreshedAt    string
+	Pending        []pairPending
 }
 
 type adminMachine struct {
-	Name     string
-	Hostname string
-	OS       string
-	Arch     string
-	Version  string
-	LastSeen string
-	Online   bool
-	Paused   bool
-	Revoked  bool
+	Name              string
+	Hostname          string
+	OS                string
+	Arch              string
+	Version           string
+	Platform          string
+	Glyph             string
+	LastSeen          string
+	LastSeenShort     string
+	LastSeenTitle     string
+	Online            bool
+	Paused            bool
+	Revoked           bool
+	Attention         bool
+	AttentionLabel    string
+	AttentionDetail   string
+	StatsKnown        bool
+	StatsStale        bool
+	SampleTime        string
+	SampleAge         string
+	SampleTimeShort   string
+	CPUModel          string
+	LogicalCPUs       int
+	LogicalCPUsLabel  string
+	CPUPercent        string
+	CPUPercentValue   int
+	CPUPercentKnown   bool
+	OSVersion         string
+	MemoryUsed        string
+	MemoryTotal       string
+	MemoryUsedPercent int
+	MemoryKnown       bool
+	Uptime            string
+	Disks             []adminDisk
+	LowDisk           bool
+	LowDiskName       string
+	LowDiskFree       string
+	TopDiskFree       string
+	TopDiskTotal      string
+	TopDiskUsed       int
+	TopDiskKnown      bool
 }
 
 type adminClient struct {
@@ -292,11 +344,35 @@ type adminClient struct {
 }
 
 type adminGrant struct {
-	ID       string
-	ClientID string
-	Machines string
-	Expires  string
-	Revoked  bool
+	ID                  string
+	TokenName           string
+	DisplayName         string
+	Kind                string
+	Machines            string
+	Scopes              []adminScope
+	AllCapabilities     bool
+	CapabilitiesUnknown bool
+	Expires             string
+	LastUsed            string
+	Status              string
+	Revoked             bool
+	OAuth               bool
+}
+
+type adminScope struct {
+	Machine      string
+	Capabilities string
+}
+
+type adminDisk struct {
+	Name        string
+	Free        string
+	Total       string
+	Warning     string
+	FreePercent int
+	UsedPercent int
+	Known       bool
+	Low         bool
 }
 
 type adminEvent struct {
@@ -309,24 +385,43 @@ type adminEvent struct {
 	OK      bool
 }
 
-func (s *Server) renderDevices(w http.ResponseWriter, sess store.AdminSession, msg string) {
+func (s *Server) renderDevices(w http.ResponseWriter, r *http.Request, sess store.AdminSession, msg string) {
 	rows, err := s.Store.ListMachines()
 	if err != nil {
 		http.Error(w, "request failed", http.StatusInternalServerError)
 		return
 	}
-	view := adminView{Title: "Devices", Kind: "devices", CSRF: sess.CSRF, Error: msg, LoggedIn: true}
-	for _, m := range rows {
-		seen := ""
-		if m.LastSeen != nil {
-			seen = m.LastSeen.UTC().Format(time.RFC3339)
-		}
-		view.Machines = append(view.Machines, adminMachine{
-			Name: m.Name, Hostname: m.Hostname, OS: m.OS, Arch: m.Arch,
-			Version: m.AgentVersion, LastSeen: seen, Online: s.Hub.Online(m.Name),
-			Paused: m.PausedAt != nil, Revoked: m.RevokedAt != nil,
-		})
+	show := r.URL.Query().Get("show")
+	if show != "online" && show != "offline" && show != "attention" {
+		show = ""
 	}
+	now := time.Now()
+	view := adminView{
+		Title: "Devices", Kind: "devices", CSRF: sess.CSRF, Error: msg, LoggedIn: true,
+		Show: show, MachineCount: len(rows), RefreshedAt: adminTimestamp(now),
+		SetupURL: s.setupURL(),
+	}
+	for _, m := range rows {
+		machine := s.adminMachine(m, now)
+		if machine.Online {
+			view.OnlineCount++
+		} else {
+			view.OfflineCount++
+		}
+		if machine.Attention {
+			view.AttentionCount++
+		}
+		switch {
+		case show == "online" && !machine.Online:
+			continue
+		case show == "offline" && machine.Online:
+			continue
+		case show == "attention" && !machine.Attention:
+			continue
+		}
+		view.Machines = append(view.Machines, machine)
+	}
+	view.MachinesLabel = adminCountLabel(view.MachineCount, "machine")
 	s.renderAdmin(w, "layout", view)
 }
 
@@ -336,28 +431,361 @@ func (s *Server) renderClients(w http.ResponseWriter, sess store.AdminSession, m
 		http.Error(w, "request failed", http.StatusInternalServerError)
 		return
 	}
-	grants, err := s.Store.ListGrants()
+	tokens, err := s.Store.ListTokens()
 	if err != nil {
 		http.Error(w, "request failed", http.StatusInternalServerError)
 		return
 	}
-	view := adminView{Title: "Clients", Kind: "clients", CSRF: sess.CSRF, Error: msg, LoggedIn: true}
+	view := adminView{
+		Title: "Clients", Kind: "clients", CSRF: sess.CSRF, Error: msg, LoggedIn: true,
+		SetupURL: s.setupURL(),
+	}
+	clientNames := make(map[string]string, len(clients))
 	for _, c := range clients {
+		clientNames[c.ID] = c.Name
 		view.Clients = append(view.Clients, adminClient{
 			ID: c.ID, Name: c.Name, Redirects: strings.Join(c.Redirects, ", "), Revoked: c.RevokedAt != nil,
 		})
 	}
-	for _, g := range grants {
+	now := time.Now()
+	for _, tok := range tokens {
 		exp := ""
-		if g.ExpiresAt != nil {
-			exp = g.ExpiresAt.UTC().Format(time.RFC3339)
+		if tok.ExpiresAt != nil {
+			exp = adminTimestamp(*tok.ExpiresAt)
+		} else {
+			exp = "No expiry"
 		}
+		used := "Never"
+		if tok.LastUsed != nil {
+			used = adminTimestamp(*tok.LastUsed)
+		}
+		displayName := tok.Name
+		kind := "Static token"
+		if tok.ClientID != "" {
+			kind = "OAuth"
+			displayName = clientNames[tok.ClientID]
+			if displayName == "" {
+				displayName = "Unknown OAuth client"
+			}
+		}
+		scopes, allCaps, validCaps := adminGrantScopes(tok.Capabilities)
 		view.Grants = append(view.Grants, adminGrant{
-			ID: g.ID, ClientID: g.ClientID, Machines: strings.Join(g.Machines, ", "),
-			Expires: exp, Revoked: g.RevokedAt != nil,
+			ID: tok.ID, TokenName: tok.Name, DisplayName: displayName, Kind: kind,
+			Machines: adminMachines(tok.Machines), Scopes: scopes,
+			AllCapabilities: allCaps, CapabilitiesUnknown: !validCaps,
+			Expires: exp, LastUsed: used, Status: adminGrantStatus(tok, now),
+			Revoked: tok.RevokedAt != nil, OAuth: tok.ClientID != "",
 		})
 	}
 	s.renderAdmin(w, "layout", view)
+}
+
+func (s *Server) adminMachine(m store.Machine, now time.Time) adminMachine {
+	seen := "Never"
+	if m.LastSeen != nil {
+		seen = adminTimestamp(*m.LastSeen)
+	}
+	machine := adminMachine{
+		Name: m.Name, Hostname: m.Hostname, OS: adminKnown(m.OS), Arch: adminKnown(m.Arch),
+		Version: adminKnown(m.AgentVersion), Platform: adminPlatform(m.OS), Glyph: adminGlyph(m.OS),
+		LastSeen: seen, LastSeenShort: seen, LastSeenTitle: seen, Online: s.Hub.Online(m.Name),
+		Paused: m.PausedAt != nil, Revoked: m.RevokedAt != nil,
+		CPUModel: "Not reported", OSVersion: "Not reported", CPUPercent: "Unknown",
+		MemoryUsed: "Unknown", MemoryTotal: "Unknown", Uptime: "Unknown",
+		SampleTime: "No sample", SampleAge: "Unknown",
+	}
+	if m.LastSeen != nil {
+		age := now.Sub(*m.LastSeen)
+		if age < 0 {
+			age = 0
+		}
+		machine.LastSeenShort = formatAdminAge(age)
+	}
+	stats, sampledAt := s.Hub.SystemStats(m.ID)
+	if stats != nil {
+		machine.StatsKnown = true
+		machine.CPUModel = adminReported(stats.CPUModel)
+		machine.LogicalCPUs = stats.LogicalCPUs
+		machine.OSVersion = adminReported(stats.OSVersion)
+		if stats.CPUPercent != nil {
+			percent := *stats.CPUPercent
+			machine.CPUPercent = fmt.Sprintf("%.1f%%", percent)
+			machine.CPUPercentValue = adminPercentValue(percent)
+			machine.CPUPercentKnown = true
+		}
+		if stats.MemoryTotal > 0 {
+			available := stats.MemoryAvailable
+			if available > stats.MemoryTotal {
+				available = stats.MemoryTotal
+			}
+			used := stats.MemoryTotal - available
+			machine.MemoryKnown = true
+			machine.MemoryUsed = formatAdminBytes(used)
+			machine.MemoryTotal = formatAdminBytes(stats.MemoryTotal)
+			machine.MemoryUsedPercent = adminPercentValue(float64(used) * 100 / float64(stats.MemoryTotal))
+		}
+		if stats.UptimeSeconds > 0 {
+			machine.Uptime = formatAdminUptime(stats.UptimeSeconds)
+		}
+		if !sampledAt.IsZero() {
+			age := now.Sub(sampledAt)
+			if age < 0 {
+				age = 0
+			}
+			machine.SampleTime = sampledAt.UTC().Format(time.RFC3339)
+			machine.SampleAge = formatAdminAge(age)
+			machine.SampleTimeShort = adminTimestamp(sampledAt)
+			machine.StatsStale = age > systemStatsStaleAfter
+		} else {
+			machine.StatsStale = true
+		}
+		for _, disk := range stats.Disks {
+			row := adminDisk{Name: adminReported(strings.TrimSpace(disk.Name))}
+			if disk.Total == 0 {
+				row.Free = "Unknown"
+				row.Total = "Unknown"
+			} else {
+				free := disk.Free
+				if free > disk.Total {
+					free = disk.Total
+				}
+				row.Known = true
+				row.Free = formatAdminBytes(free)
+				row.Total = formatAdminBytes(disk.Total)
+				row.FreePercent = adminPercentValue(float64(free) * 100 / float64(disk.Total))
+				row.UsedPercent = 100 - row.FreePercent
+				row.Low = float64(free) < float64(disk.Total)*0.15
+				if row.Low {
+					row.Warning = fmt.Sprintf("Low disk space: %s %s free (%d%%)", row.Name, row.Free, row.FreePercent)
+				}
+			}
+			machine.Disks = append(machine.Disks, row)
+		}
+		sort.Slice(machine.Disks, func(i, j int) bool {
+			return machine.Disks[i].Name < machine.Disks[j].Name
+		})
+		if len(machine.Disks) > 0 {
+			first := machine.Disks[0]
+			for _, disk := range machine.Disks {
+				if disk.Low {
+					first = disk
+					machine.LowDisk = true
+					machine.LowDiskName, machine.LowDiskFree = disk.Name, disk.Free
+					break
+				}
+			}
+			machine.TopDiskFree, machine.TopDiskTotal = first.Free, first.Total
+			machine.TopDiskUsed, machine.TopDiskKnown = first.UsedPercent, first.Known
+		}
+		machine.LogicalCPUsLabel = adminCountLabel(machine.LogicalCPUs, "logical CPU")
+	}
+	machine.Attention = machine.Revoked || machine.Paused || !machine.Online ||
+		machine.StatsStale || machine.LowDisk || (!machine.StatsKnown && !machine.Paused && !machine.Revoked)
+	machine.AttentionLabel, machine.AttentionDetail = adminAttention(machine)
+	return machine
+}
+
+func adminAttention(m adminMachine) (label, detail string) {
+	switch {
+	case m.Revoked:
+		return "Revoked", "This device was revoked. Pair it again to restore access."
+	case m.Paused:
+		return "Paused", "Metrics are hidden while this device is paused."
+	case !m.Online:
+		return "Disconnected", "The agent is offline. Current system data is unavailable."
+	case !m.StatsKnown:
+		return "Metrics not reported", "This agent may be older or not opted in. Other fleet tools remain available."
+	case m.StatsStale:
+		return "Reporting delayed", "System reporting is stale."
+	case m.LowDisk:
+		return "Low disk space", m.LowDiskName + " has " + m.LowDiskFree + " free."
+	default:
+		return "Healthy", "Agent connected and system reporting is current."
+	}
+}
+
+func (s *Server) setupURL() string {
+	base := strings.TrimRight(strings.TrimSpace(s.PublicURL), "/")
+	if base == "" {
+		return ""
+	}
+	return base + "/mcp"
+}
+
+func adminKnown(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "Unknown"
+	}
+	return value
+}
+
+func adminCountLabel(count int, noun string) string {
+	if count != 1 {
+		return noun + "s"
+	}
+	return noun
+}
+
+func adminPlatform(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "darwin", "macos", "mac", "osx":
+		return "macOS"
+	case "windows", "win32":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	default:
+		return adminKnown(name)
+	}
+}
+
+func adminGlyph(name string) string {
+	switch adminPlatform(name) {
+	case "macOS":
+		return "mac"
+	case "Windows":
+		return "windows"
+	case "Linux":
+		return "linux"
+	default:
+		return "device"
+	}
+}
+
+func adminTimestamp(value time.Time) string {
+	return value.UTC().Format("2006-01-02 15:04 UTC")
+}
+
+func adminReported(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "Not reported"
+	}
+	return value
+}
+
+func adminPercentValue(percent float64) int {
+	switch {
+	case percent <= 0:
+		return 0
+	case percent >= 100:
+		return 100
+	default:
+		return int(percent + 0.5)
+	}
+}
+
+func formatAdminBytes(value uint64) string {
+	const unit = uint64(1024)
+	if value < unit {
+		return fmt.Sprintf("%d B", value)
+	}
+	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB"}
+	scaled := float64(value)
+	index := -1
+	for scaled >= float64(unit) && index < len(units)-1 {
+		scaled /= float64(unit)
+		index++
+	}
+	return fmt.Sprintf("%.1f %s", scaled, units[index])
+}
+
+func formatAdminUptime(seconds uint64) string {
+	days := seconds / (24 * 60 * 60)
+	seconds %= 24 * 60 * 60
+	hours := seconds / (60 * 60)
+	seconds %= 60 * 60
+	minutes := seconds / 60
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%dd %dh", days, hours)
+	case hours > 0:
+		return fmt.Sprintf("%dh %dm", hours, minutes)
+	case minutes > 0:
+		return fmt.Sprintf("%dm", minutes)
+	default:
+		return fmt.Sprintf("%ds", seconds)
+	}
+}
+
+func formatAdminAge(age time.Duration) string {
+	if age < 5*time.Second {
+		return "just now"
+	}
+	if age < time.Minute {
+		return fmt.Sprintf("%ds ago", int(age/time.Second))
+	}
+	if age < time.Hour {
+		return fmt.Sprintf("%dm ago", int(age/time.Minute))
+	}
+	if age < 24*time.Hour {
+		return fmt.Sprintf("%dh ago", int(age/time.Hour))
+	}
+	return fmt.Sprintf("%dd ago", int(age/(24*time.Hour)))
+}
+
+func adminGrantScopes(raw string) (scopes []adminScope, all, valid bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, true, true
+	}
+	var grants map[string][]string
+	if err := json.Unmarshal([]byte(raw), &grants); err != nil {
+		return nil, false, false
+	}
+	names := make([]string, 0, len(grants))
+	for name := range grants {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		caps := append([]string(nil), grants[name]...)
+		sort.Strings(caps)
+		if len(caps) == 0 {
+			caps = []string{"All capabilities"}
+		}
+		scopes = append(scopes, adminScope{
+			Machine:      adminScopeMachine(name),
+			Capabilities: strings.Join(caps, ", "),
+		})
+	}
+	return scopes, false, true
+}
+
+func adminScopeMachine(name string) string {
+	if name == "*" {
+		return "All current and future machines"
+	}
+	if strings.TrimSpace(name) == "" {
+		return "Unknown machine"
+	}
+	return name
+}
+
+func adminMachines(machines []string) string {
+	if len(machines) == 0 {
+		return "None"
+	}
+	for _, name := range machines {
+		if name == "*" {
+			return "All current and future machines"
+		}
+	}
+	return strings.Join(machines, ", ")
+}
+
+func adminGrantStatus(tok store.Token, now time.Time) string {
+	if tok.RevokedAt != nil {
+		return "Revoked"
+	}
+	if tok.ExpiresAt != nil && now.After(*tok.ExpiresAt) {
+		if tok.ClientID != "" {
+			return "Access expired"
+		}
+		return "Expired"
+	}
+	return "Active"
 }
 
 func (s *Server) renderAudit(w http.ResponseWriter, r *http.Request, sess store.AdminSession, msg string) {
