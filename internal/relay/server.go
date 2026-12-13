@@ -222,7 +222,11 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	go s.pumpHeartbeat(sess)
 	go s.watchRevoke(m.ID, credHash, sess)
 	if err := sess.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
-		s.Log.Info("agent disconnected", "machine_id", m.ID, "error", err.Error())
+		name := m.Name
+		if cur, gerr := s.Store.GetMachineByID(m.ID); gerr == nil && cur.Name != "" {
+			name = cur.Name
+		}
+		s.Log.Info("agent disconnected", "machine", name, "machine_id", m.ID, "error", err.Error())
 	}
 }
 
