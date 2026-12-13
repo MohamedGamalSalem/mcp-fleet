@@ -38,8 +38,10 @@ The code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On th
 | `shell` | `run_command`, `start_job`, `job_status`, `job_logs`, `cancel_job`, `start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session` |
 | `git` | `git_status`, `git_diff` |
 | `transfer` | `transfer_file` on that machine |
+| `browser` | `browser` (unchecked by default on `/authorize`) |
+| `computer` | `computer_screenshot`, `computer_action` (unchecked by default on `/authorize`) |
 
-`list_machines` needs no capability. A static token created without `--grant` still has every capability. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` drops the client and every grant it issued.
+`list_machines` needs no capability. On `/authorize`, `browser` and `computer` start unchecked so operators grant them explicitly. A static token created without `--grant` still has every capability. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` drops the client and every grant it issued.
 
 ## What the client does
 

@@ -45,21 +45,30 @@ func (s *Store) UpdateSession(id, status string, exitCode *int, errMsg string) e
 	case "exited", "failed", "killed":
 		finished = n
 	}
-	res, err := s.db.Exec(
-		`UPDATE sessions SET status = ?, exit_code = ?, error = ?, updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?`,
-		status, exit, errMsg, n, finished, id,
-	)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
+	defer tx.Rollback()
+	var curStatus string
+	var curFinished sql.NullInt64
+	err = tx.QueryRow(`SELECT status, finished_at FROM sessions WHERE id = ?`, id).Scan(&curStatus, &curFinished)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if (curFinished.Valid && status == "running") || (curStatus == "killed" && status == "failed") {
+		return nil
+	}
+	if _, err := tx.Exec(
+		`UPDATE sessions SET status = ?, exit_code = ?, error = ?, updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?`,
+		status, exit, errMsg, n, finished, id,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetSession loads one terminal record.

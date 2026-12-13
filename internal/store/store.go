@@ -143,7 +143,7 @@ func (s *Store) migrate() error {
 	}
 	switch v {
 	case 0:
-		if _, err := s.db.Exec(schemaV2 + auditTables + sessionTables); err != nil {
+		if err := s.execTx(schemaV2+auditTables+sessionTables, `PRAGMA user_version = 4`); err != nil {
 			return err
 		}
 		if err := s.migrateV4ToV5(); err != nil {
@@ -197,41 +197,41 @@ func (s *Store) migrate() error {
 	}
 }
 
+func (s *Store) execTx(stmts ...string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, stmt := range stmts {
+		if _, err := tx.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (s *Store) migrateV1ToV2() error {
-	stmts := []string{
+	return s.execTx(
 		`ALTER TABLE tokens ADD COLUMN expires_at INTEGER`,
 		`ALTER TABLE tokens ADD COLUMN resource TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE tokens ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE tokens ADD COLUMN capabilities TEXT NOT NULL DEFAULT ''`,
 		oauthTables,
 		`PRAGMA user_version = 2`,
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	)
 }
 
 func (s *Store) migrateV2ToV3() error {
-	if _, err := s.db.Exec(auditTables); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`PRAGMA user_version = 3`)
-	return err
+	return s.execTx(auditTables, `PRAGMA user_version = 3`)
 }
 
 func (s *Store) migrateV3ToV4() error {
-	if _, err := s.db.Exec(sessionTables); err != nil {
-		return err
-	}
-	_, err := s.db.Exec(`PRAGMA user_version = 4`)
-	return err
+	return s.execTx(sessionTables, `PRAGMA user_version = 4`)
 }
 
 func (s *Store) migrateV4ToV5() error {
-	stmts := []string{
+	return s.execTx(
 		`ALTER TABLE machines ADD COLUMN agent_version TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE machines ADD COLUMN paused_at INTEGER`,
 		`CREATE TABLE admin_sessions (
@@ -242,17 +242,11 @@ func (s *Store) migrateV4ToV5() error {
 		  expires_at INTEGER NOT NULL
 		)`,
 		`PRAGMA user_version = 5`,
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	)
 }
 
 func (s *Store) migrateV5ToV6() error {
-	stmts := []string{
+	return s.execTx(
 		`CREATE TABLE pairing_codes (
 		  id TEXT PRIMARY KEY,
 		  code_hash BLOB NOT NULL UNIQUE,
@@ -266,13 +260,7 @@ func (s *Store) migrateV5ToV6() error {
 		  approved_at INTEGER
 		)`,
 		`PRAGMA user_version = 6`,
-	}
-	for _, stmt := range stmts {
-		if _, err := s.db.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	)
 }
 
 func nowMS() int64 { return time.Now().UnixMilli() }
@@ -372,7 +360,7 @@ func (s *Store) Enroll(code, name, hostname, osName, arch string) (machineID, cr
 			return "", "", ErrExists
 		}
 		_, err = tx.Exec(
-			`UPDATE machines SET credential_hash = ?, hostname = ?, os = ?, arch = ?, revoked_at = NULL WHERE id = ?`,
+			`UPDATE machines SET credential_hash = ?, hostname = ?, os = ?, arch = ?, revoked_at = NULL, paused_at = NULL WHERE id = ?`,
 			credHash, hostname, osName, arch, existingID,
 		)
 	}
@@ -442,11 +430,47 @@ func (s *Store) UpdateMachineInfo(name, hostname, osName, arch, agentVersion str
 	return err
 }
 
+// UpdateMachineInfoByID stores the hello payload for id. It does not change the credential.
+func (s *Store) UpdateMachineInfoByID(id, hostname, osName, arch, agentVersion string) error {
+	_, err := s.db.Exec(
+		`UPDATE machines SET hostname = ?, os = ?, arch = ?, agent_version = ?, last_seen_at = ? WHERE id = ? AND revoked_at IS NULL`,
+		hostname, osName, arch, agentVersion, nowMS(), id,
+	)
+	return err
+}
+
+// MachineActiveWithCredential reports whether id exists, is not revoked, and still holds credHash.
+func (s *Store) MachineActiveWithCredential(id string, credHash []byte) (bool, error) {
+	var stored []byte
+	var revoked sql.NullInt64
+	err := s.db.QueryRow(`SELECT credential_hash, revoked_at FROM machines WHERE id = ?`, id).Scan(&stored, &revoked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !revoked.Valid && auth.SecretEqual(stored, credHash), nil
+}
+
 // GetMachine loads one machine by name.
 func (s *Store) GetMachine(name string) (Machine, error) {
 	row := s.db.QueryRow(
 		`SELECT id, name, hostname, os, arch, agent_version, created_at, last_seen_at, paused_at, revoked_at FROM machines WHERE name = ?`,
 		name,
+	)
+	m, err := scanMachine(row.Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Machine{}, ErrNotFound
+	}
+	return m, err
+}
+
+// GetMachineByID loads one machine by its immutable id.
+func (s *Store) GetMachineByID(id string) (Machine, error) {
+	row := s.db.QueryRow(
+		`SELECT id, name, hostname, os, arch, agent_version, created_at, last_seen_at, paused_at, revoked_at FROM machines WHERE id = ?`,
+		id,
 	)
 	m, err := scanMachine(row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -722,21 +746,30 @@ func (s *Store) UpdateJob(id, status string, exitCode *int, errMsg string) error
 	case "completed", "failed", "cancelled":
 		finished = n
 	}
-	res, err := s.db.Exec(
-		`UPDATE jobs SET status = ?, exit_code = ?, error = ?, updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?`,
-		status, exit, errMsg, n, finished, id,
-	)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
-	affected, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if affected == 0 {
+	defer tx.Rollback()
+	var curStatus string
+	var curFinished sql.NullInt64
+	err = tx.QueryRow(`SELECT status, finished_at FROM jobs WHERE id = ?`, id).Scan(&curStatus, &curFinished)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if (curFinished.Valid && status == "running") || (curStatus == "cancelled" && status == "failed") {
+		return nil
+	}
+	if _, err := tx.Exec(
+		`UPDATE jobs SET status = ?, exit_code = ?, error = ?, updated_at = ?, finished_at = COALESCE(?, finished_at) WHERE id = ?`,
+		status, exit, errMsg, n, finished, id,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetJob loads job metadata.

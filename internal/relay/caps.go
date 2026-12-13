@@ -13,6 +13,8 @@ const (
 	CapShell    = oauth.CapShell
 	CapGit      = oauth.CapGit
 	CapTransfer = oauth.CapTransfer
+	CapBrowser  = oauth.CapBrowser
+	CapComputer = oauth.CapComputer
 )
 
 // AllowsCap reports whether a stored capability JSON grants cap on machine.

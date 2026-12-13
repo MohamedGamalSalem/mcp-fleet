@@ -110,7 +110,7 @@ Put the relay on HTTPS (`https://<host>/mcp`) before a browser or a hosted conne
 fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
 ```
 
-The code is shown once, expires in 15 minutes, and works once. The client adds the server URL. It receives `401` with `WWW-Authenticate` pointing at the protected-resource metadata, discovers this relay's authorization server, and opens `/authorize`. You type the code and tick what that client may do on each machine (`read`, `write`, `shell`, `git`, `transfer`). The relay then issues a one-hour access token and a rotating refresh token. Both are stored only as SHA-256.
+The code is shown once, expires in 15 minutes, and works once. The client adds the server URL. It receives `401` with `WWW-Authenticate` pointing at the protected-resource metadata, discovers this relay's authorization server, and opens `/authorize`. You type the code and tick what that client may do on each machine (`read`, `write`, `shell`, `git`, `transfer`, `browser`, `computer`; `browser` and `computer` start unchecked). The relay then issues a one-hour access token and a rotating refresh token. Both are stored only as SHA-256.
 
 There is no client-specific code in the relay. Every client uses the same discovery, dynamic registration, PKCE S256, and resource parameter. Loopback redirect URIs (`http://127.0.0.1`, `http://localhost`, `http://[::1]`) may use any port.
 
@@ -177,6 +177,9 @@ Arguments come from the tool input structs. Regenerate this table with `go run .
 | `session_read` | `session_id` (string, required) session id returned by start_session<br>`offset` (integer, optional) absolute byte offset, 0 reads from the start of the retained buffer<br>`limit` (integer, optional) max bytes, default and max 65536 | Read terminal output from an absolute byte offset. Pass next_offset back to read what followed. |
 | `list_sessions` | `machine` (string, optional) machine name; omit for every machine this token may use | List interactive terminals on a machine. Omit machine to list every terminal this token may see. |
 | `kill_session` | `session_id` (string, required) session id returned by start_session | Stop an interactive terminal. |
+| `browser` | `machine` (string, required) machine name<br>`action` (string, required) goto, snapshot, screenshot, click, fill, press, back, reload, or close<br>`url` (string, optional) http or https URL for goto; must match browser_origins<br>`selector` (string, optional) CSS or Playwright selector for click or fill<br>`text` (string, optional) text to enter for fill<br>`key` (string, optional) key name for press, such as Enter or Escape<br>`full_page` (boolean, optional) capture the full scrollable page for screenshot | Drive a local browser on a machine inside its configured origin allow-list. Actions: goto, snapshot, screenshot, click, fill, press, back, reload, close. Disabled unless browser_origins is configured on the agent. |
+| `computer_screenshot` | `machine` (string, required) machine name<br>`display` (integer, optional) display index, 0 for main display<br>`max_width` (integer, optional) optional maximum image width in pixels | Capture a screenshot of a machine's desktop. Off unless computer_use is enabled on the agent, and gated by the agent's approval switch. |
+| `computer_action` | `machine` (string, required) machine name<br>`action` (string, required) click, double_click, right_click, move, drag, scroll, type, or key<br>`x` (integer, optional) logical X coordinate<br>`y` (integer, optional) logical Y coordinate<br>`to_x` (integer, optional) drag destination logical X coordinate<br>`to_y` (integer, optional) drag destination logical Y coordinate<br>`dx` (integer, optional) horizontal scroll delta<br>`dy` (integer, optional) vertical scroll delta<br>`text` (string, optional) text to type for action=type<br>`key` (string, optional) key name for action=key, such as return, escape, tab, or a<br>`modifiers` (array, optional) optional modifier keys: shift, ctrl, alt, cmd/meta | Send a mouse or keyboard event on a machine's desktop. Actions: click, double_click, right_click, move, drag, scroll, type, key. Off unless computer_use is enabled on the agent, and gated by the agent's approval switch. |
 | `search_tools` | `query` (string, optional) case-insensitive text matched against the tool name and description; empty lists every visible tool | Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls. |
 <!-- END GENERATED TOOLS -->
 
@@ -198,7 +201,7 @@ Paths and command working directories must resolve inside an allowed root. `run_
 | Command | Flags |
 | --- | --- |
 | `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR; omit to allow every source) |
-| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer` (repeatable; omit for every capability), `--db` |
+| `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional; `0` means no expiry), `--grant machine=read,write,shell,git,transfer,browser,computer` (repeatable; omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
 | `oauth client list` / `oauth client revoke` | `--db`; revoke takes `--id` |
 | `oauth grant list` / `oauth grant revoke` | `--db`; revoke takes `--id` (the access-token id) |
@@ -224,8 +227,8 @@ A name is `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every curren
 
 | Command | Flags |
 | --- | --- |
-| `enroll` | `--relay` (http or https base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
-| `run` | `--config`, `--approval`, `--no-keep-awake` |
+| `enroll` | `--relay` (http or https base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--browser-origin` (repeatable `http`/`https` origin), `--computer-use`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
+| `run` | `--config`, `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable), `--computer-use` |
 | `service install` | `--config`. Writes and loads a systemd user unit, a launchd agent, or a Windows scheduled task. Starts at login and restarts after a crash. |
 | `service start` / `stop` / `restart` | `--config`. Controls the unit `service install` wrote. |
 | `fleet-tray` | `--config`. Menu bar when built with `-tags tray`. `status`, `keep-awake on\|off`, `dashboard`, `logs`, and `service` work without cgo. |
@@ -253,7 +256,11 @@ Default config path: `$XDG_CONFIG_HOME` or the OS user config dir, then `mcp-fle
 
 `docker_sandbox` runs `run_command` and `start_job` in a container instead of as a host shell. File tools stay on the host. The default image is `alpine:3.22` and the default network is `none`. The image must provide `sh`. The container mounts only the allowed roots, drops capabilities, uses a read-only root filesystem, and does not receive the agent process environment. Set `docker_network` to `bridge` when a command needs the network. This is supported on Linux and macOS, and the user who starts the agent must be able to run `docker`.
 
-With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, and the write side of `transfer_file` wait for a line `approve <id>` or `deny <id>` on stdin. Read-only tools are not gated. No approver means the action is denied.
+With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file`, `start_job`, `cancel_job`, `start_session`, `session_write`, `kill_session`, the write side of `transfer_file`, `computer_screenshot`, `computer_action`, and mutating `browser` actions (`goto`, `click`, `fill`, `press`, `back`, `reload`) wait for a line `approve <id>` or `deny <id>` on stdin. Read-only file tools and read-only `browser` actions (`snapshot`, `screenshot`, `close`) are not gated. No approver means the action is denied.
+
+`browser_origins` enables the `browser` tool with an exact allow-list of `http://` or `https://` origins, separate from `allowed_roots`. When empty, `browser` is disabled. On first use the agent launches a headless Playwright Node worker (requiring Node.js and `playwright` on that machine) behind an authenticated loopback proxy that enforces exact origin matches, blocks redirects to other origins and non-`http`/`https` schemes, blocks private/link-local IPs unless explicitly configured, and exposes no `eval` action.
+
+`computer_use` is off by default. When enabled, `computer_screenshot` and `computer_action` capture the desktop and send mouse or keyboard events on macOS and Windows (other OSes return unsupported). On macOS the agent needs Screen Recording and Accessibility permissions in System Settings. On Windows it is DPI-aware and remains bounded by UIPI (a standard user agent cannot drive elevated windows). Both tools are gated by `require_approval` and act on the host desktop outside `docker_sandbox`.
 
 `keep_awake` defaults to on when the field is omitted. `false`, or `fleet-agent run --no-keep-awake`, lets the machine sleep. While a `run_command` or `start_job` is in progress the agent holds one sleep lock for the whole set: `systemd-inhibit` on Linux, `caffeinate` (an IOPMAssertion) on macOS, and `SetThreadExecutionState` on Windows. The lock drops when the last one finishes. A missing tool is logged as `keep-awake unavailable` and the command still runs.
 
@@ -270,6 +277,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 | `write_file` body | 1 MiB |
 | `transfer_file` | 64 MiB, 256 KiB chunks |
 | tool text returned to the client | 256 KiB |
+| tool image returned to the client | 1.5 MiB |
 | job log ring | 256 KiB or 2000 lines |
 | heartbeat | every 15s, connection dropped after 45s of silence |
 | enrollment and OAuth attempts | 30 per minute per source IP, counted separately |
@@ -297,12 +305,13 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 - `read_file`, `write_file`, `edit_file`, `list_dir`, `search_files`, `git_status`, and `git_diff` do not invoke a shell. Search execs `rg` with the pattern as one argument, or walks in process. Git is `git -C <dir>` plus a fixed argument list.
 - `run_command`, `start_job`, and `start_session` are a shell as the user who started the agent. The sandbox checks `cwd` only. A command can read anything that user can read. Approval mode is the control for that. Treat a client token like access to those accounts. A session is a terminal: output stays on the agent, and `session_read` pages it by byte offset. Windows sessions use a ConPTY. Unix sessions use a kernel pty. With `docker_sandbox`, `run_command` and `start_job` run in the container described above. The command string is still checked for `sudo` and shutdown before the container starts.
 - Those two tools reject a command whose executable is `sudo`, `sudoedit`, `doas`, or `pkexec`, and a power-off command (`shutdown`, `reboot`, `poweroff`, `halt`, `init 0`, `init 6`, `systemctl reboot`, and the Windows `Stop-Computer` / `Restart-Computer` forms). The same words are rejected inside `sh -c`, `bash -c`, and `cmd /C`, and after `env` or `nice`. `echo sudo` is allowed. This is a check of the command string, not a sandbox.
-- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name. A call made through an alias is recorded under the catalog tool name.
+- `browser` is disabled unless `browser_origins` is set on the agent, separate from `allowed_roots`. Origins are matched exactly; the loopback proxy blocks cross-origin redirects, non-`http`/`https` schemes, and private/link-local IPs unless explicitly listed, and there is no `eval` action. `computer_use` is off by default, requires macOS Screen Recording/Accessibility permissions or stays within Windows UIPI, and both `computer_screenshot` and `computer_action` pass through `require_approval`. On `/authorize`, `browser` and `computer` capabilities start unchecked.
+- Every tool call is appended to `audit_events` in the relay database. The row stores the time, token name, machine, tool, a redacted argument summary, and the error when the call failed. File bodies, environment values, typed/filled `text` values, URL query strings/userinfo, and secret-shaped strings (`flt_`, `fmc_`, `frt_`, `fcs_`, `password=`, bearer values) are replaced. Image bytes are not stored. `fleet-relay audit list` reads it. The process log line is still only the tool name and the machine name. A call made through an alias is recorded under the catalog tool name.
 - A synchronous command runs until it exits or hits its timeout, even if the MCP client disconnects. The output is discarded if the client is gone. `start_job` is the call that outlives the chat.
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a tray app, and the items queued after OAuth.
+[ROADMAP.md](ROADMAP.md): P2P transfer, fan-out, proxying other MCP servers, and the items queued after OAuth.
 
 ## Contributing
 

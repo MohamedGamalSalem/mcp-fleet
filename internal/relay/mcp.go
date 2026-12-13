@@ -75,6 +75,15 @@ func (s *Server) registerTools() {
 		"kill_session": func(name, desc string) {
 			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolKillSession)
 		},
+		"browser": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolBrowser)
+		},
+		"computer_screenshot": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolComputerScreenshot)
+		},
+		"computer_action": func(name, desc string) {
+			mcp.AddTool(s.mcp, &mcp.Tool{Name: name, Description: desc}, s.toolComputerAction)
+		},
 	}
 	for _, tool := range s.tools.offered() {
 		reg, ok := regs[tool.Canonical]
@@ -186,7 +195,7 @@ func (s *Server) toolRunCommand(ctx context.Context, req *mcp.CallToolRequest, i
 	if len(in.Env) > 0 {
 		args["env"] = in.Env
 	}
-	return s.forwardText(ctx, in.Machine, "run_command", args, wait+20*time.Second)
+	return s.forwardTool(ctx, in.Machine, "run_command", args, wait+20*time.Second)
 }
 
 type readIn struct {
@@ -207,7 +216,7 @@ func (s *Server) toolReadFile(ctx context.Context, req *mcp.CallToolRequest, in 
 	if in.Limit > 0 {
 		args["limit"] = in.Limit
 	}
-	return s.forwardText(ctx, in.Machine, "read_file", args, time.Minute)
+	return s.forwardTool(ctx, in.Machine, "read_file", args, time.Minute)
 }
 
 type writeIn struct {
@@ -220,7 +229,7 @@ func (s *Server) toolWriteFile(ctx context.Context, req *mcp.CallToolRequest, in
 	if err := s.authorize(ctx, req, in.Machine, CapWrite); err != nil {
 		return nil, nil, err
 	}
-	return s.forwardText(ctx, in.Machine, "write_file", map[string]any{
+	return s.forwardTool(ctx, in.Machine, "write_file", map[string]any{
 		"path":    in.Path,
 		"content": in.Content,
 	}, time.Minute)
@@ -237,7 +246,7 @@ func (s *Server) toolEditFile(ctx context.Context, req *mcp.CallToolRequest, in 
 	if err := s.authorize(ctx, req, in.Machine, CapWrite); err != nil {
 		return nil, nil, err
 	}
-	return s.forwardText(ctx, in.Machine, "edit_file", map[string]any{
+	return s.forwardTool(ctx, in.Machine, "edit_file", map[string]any{
 		"path":       in.Path,
 		"old_string": in.OldString,
 		"new_string": in.NewString,
@@ -253,7 +262,7 @@ func (s *Server) toolListDir(ctx context.Context, req *mcp.CallToolRequest, in d
 	if err := s.authorize(ctx, req, in.Machine, CapRead); err != nil {
 		return nil, nil, err
 	}
-	return s.forwardText(ctx, in.Machine, "list_dir", map[string]any{"path": in.Path}, time.Minute)
+	return s.forwardTool(ctx, in.Machine, "list_dir", map[string]any{"path": in.Path}, time.Minute)
 }
 
 type searchIn struct {
@@ -271,7 +280,7 @@ func (s *Server) toolSearch(ctx context.Context, req *mcp.CallToolRequest, in se
 	if in.Glob != "" {
 		args["glob"] = in.Glob
 	}
-	return s.forwardText(ctx, in.Machine, "search_files", args, 2*time.Minute)
+	return s.forwardTool(ctx, in.Machine, "search_files", args, 2*time.Minute)
 }
 
 type gitPathIn struct {
@@ -289,14 +298,14 @@ func (s *Server) toolGitStatus(ctx context.Context, req *mcp.CallToolRequest, in
 	if err := s.authorize(ctx, req, in.Machine, CapGit); err != nil {
 		return nil, nil, err
 	}
-	return s.forwardText(ctx, in.Machine, "git_status", map[string]any{"path": in.Path}, time.Minute)
+	return s.forwardTool(ctx, in.Machine, "git_status", map[string]any{"path": in.Path}, time.Minute)
 }
 
 func (s *Server) toolGitDiff(ctx context.Context, req *mcp.CallToolRequest, in gitDiffIn) (*mcp.CallToolResult, any, error) {
 	if err := s.authorize(ctx, req, in.Machine, CapGit); err != nil {
 		return nil, nil, err
 	}
-	return s.forwardText(ctx, in.Machine, "git_diff", map[string]any{
+	return s.forwardTool(ctx, in.Machine, "git_diff", map[string]any{
 		"path":   in.Path,
 		"staged": in.Staged,
 	}, time.Minute)
@@ -594,7 +603,109 @@ func (s *Server) jobFor(ctx context.Context, req *mcp.CallToolRequest, id string
 	return job, nil
 }
 
-func (s *Server) forwardText(ctx context.Context, machine, tool string, args map[string]any, wait time.Duration) (*mcp.CallToolResult, any, error) {
+type browserIn struct {
+	Machine  string `json:"machine" jsonschema:"machine name"`
+	Action   string `json:"action" jsonschema:"goto, snapshot, screenshot, click, fill, press, back, reload, or close"`
+	URL      string `json:"url,omitempty" jsonschema:"http or https URL for goto; must match browser_origins"`
+	Selector string `json:"selector,omitempty" jsonschema:"CSS or Playwright selector for click or fill"`
+	Text     string `json:"text,omitempty" jsonschema:"text to enter for fill"`
+	Key      string `json:"key,omitempty" jsonschema:"key name for press, such as Enter or Escape"`
+	FullPage bool   `json:"full_page,omitempty" jsonschema:"capture the full scrollable page for screenshot"`
+}
+
+type computerScreenshotIn struct {
+	Machine  string `json:"machine" jsonschema:"machine name"`
+	Display  int    `json:"display,omitempty" jsonschema:"display index, 0 for main display"`
+	MaxWidth int    `json:"max_width,omitempty" jsonschema:"optional maximum image width in pixels"`
+}
+
+type computerActionIn struct {
+	Machine   string   `json:"machine" jsonschema:"machine name"`
+	Action    string   `json:"action" jsonschema:"click, double_click, right_click, move, drag, scroll, type, or key"`
+	X         int      `json:"x,omitempty" jsonschema:"logical X coordinate"`
+	Y         int      `json:"y,omitempty" jsonschema:"logical Y coordinate"`
+	ToX       int      `json:"to_x,omitempty" jsonschema:"drag destination logical X coordinate"`
+	ToY       int      `json:"to_y,omitempty" jsonschema:"drag destination logical Y coordinate"`
+	DX        int      `json:"dx,omitempty" jsonschema:"horizontal scroll delta"`
+	DY        int      `json:"dy,omitempty" jsonschema:"vertical scroll delta"`
+	Text      string   `json:"text,omitempty" jsonschema:"text to type for action=type"`
+	Key       string   `json:"key,omitempty" jsonschema:"key name for action=key, such as return, escape, tab, or a"`
+	Modifiers []string `json:"modifiers,omitempty" jsonschema:"optional modifier keys: shift, ctrl, alt, cmd/meta"`
+}
+
+func (s *Server) toolBrowser(ctx context.Context, req *mcp.CallToolRequest, in browserIn) (*mcp.CallToolResult, any, error) {
+	if err := s.authorize(ctx, req, in.Machine, CapBrowser); err != nil {
+		return nil, nil, err
+	}
+	args := map[string]any{"action": in.Action}
+	if in.URL != "" {
+		args["url"] = in.URL
+	}
+	if in.Selector != "" {
+		args["selector"] = in.Selector
+	}
+	if in.Text != "" {
+		args["text"] = in.Text
+	}
+	if in.Key != "" {
+		args["key"] = in.Key
+	}
+	if in.FullPage {
+		args["full_page"] = true
+	}
+	return s.forwardTool(ctx, in.Machine, "browser", args, 90*time.Second)
+}
+
+func (s *Server) toolComputerScreenshot(ctx context.Context, req *mcp.CallToolRequest, in computerScreenshotIn) (*mcp.CallToolResult, any, error) {
+	if err := s.authorize(ctx, req, in.Machine, CapComputer); err != nil {
+		return nil, nil, err
+	}
+	args := map[string]any{}
+	if in.Display != 0 {
+		args["display"] = in.Display
+	}
+	if in.MaxWidth != 0 {
+		args["max_width"] = in.MaxWidth
+	}
+	return s.forwardTool(ctx, in.Machine, "computer_screenshot", args, 90*time.Second)
+}
+
+func (s *Server) toolComputerAction(ctx context.Context, req *mcp.CallToolRequest, in computerActionIn) (*mcp.CallToolResult, any, error) {
+	if err := s.authorize(ctx, req, in.Machine, CapComputer); err != nil {
+		return nil, nil, err
+	}
+	args := map[string]any{"action": in.Action}
+	if in.X != 0 {
+		args["x"] = in.X
+	}
+	if in.Y != 0 {
+		args["y"] = in.Y
+	}
+	if in.ToX != 0 {
+		args["to_x"] = in.ToX
+	}
+	if in.ToY != 0 {
+		args["to_y"] = in.ToY
+	}
+	if in.DX != 0 {
+		args["dx"] = in.DX
+	}
+	if in.DY != 0 {
+		args["dy"] = in.DY
+	}
+	if in.Text != "" {
+		args["text"] = in.Text
+	}
+	if in.Key != "" {
+		args["key"] = in.Key
+	}
+	if len(in.Modifiers) > 0 {
+		args["modifiers"] = in.Modifiers
+	}
+	return s.forwardTool(ctx, in.Machine, "computer_action", args, 90*time.Second)
+}
+
+func (s *Server) forwardTool(ctx context.Context, machine, tool string, args map[string]any, wait time.Duration) (*mcp.CallToolResult, any, error) {
 	if err := s.ensureActive(machine); err != nil {
 		return nil, nil, err
 	}
@@ -608,7 +719,33 @@ func (s *Server) forwardText(ctx context.Context, machine, tool string, args map
 	}, &res); err != nil {
 		return nil, nil, err
 	}
-	return textResult(limits.Truncate(res.Content, limits.MaxToolOutput))
+	if len(res.Image) == 0 {
+		return textResult(limits.Truncate(res.Content, limits.MaxToolOutput))
+	}
+	if len(res.Image) > limits.MaxImage {
+		return nil, nil, fmt.Errorf("image result exceeds limit (%d > %d bytes)", len(res.Image), limits.MaxImage)
+	}
+	if !allowedImageMIME(res.ImageMIME) {
+		return nil, nil, fmt.Errorf("unsupported image media type %q", res.ImageMIME)
+	}
+	var content []mcp.Content
+	if res.Content != "" {
+		content = append(content, &mcp.TextContent{Text: limits.Truncate(res.Content, limits.MaxToolOutput)})
+	}
+	content = append(content, &mcp.ImageContent{
+		Data:     res.Image,
+		MIMEType: res.ImageMIME,
+	})
+	return &mcp.CallToolResult{Content: content}, nil, nil
+}
+
+func allowedImageMIME(mime string) bool {
+	switch mime {
+	case "image/png", "image/jpeg", "image/webp":
+		return true
+	default:
+		return false
+	}
 }
 
 type searchToolsIn struct {

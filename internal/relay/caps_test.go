@@ -19,4 +19,17 @@ func TestAllowsCap(t *testing.T) {
 	if !AllowsCap(`{"*":["read"]}`, "work", CapRead) {
 		t.Fatal("star grant")
 	}
+	if !AllowsCap("", "laptop", CapBrowser) || !AllowsCap("", "laptop", CapComputer) {
+		t.Fatal("empty grants should allow browser and computer")
+	}
+	if AllowsCap(raw, "laptop", CapBrowser) || AllowsCap(raw, "laptop", CapComputer) {
+		t.Fatal("browser and computer should be denied when not granted")
+	}
+	uiRaw := `{"laptop":["browser","computer"]}`
+	if !AllowsCap(uiRaw, "laptop", CapBrowser) || !AllowsCap(uiRaw, "laptop", CapComputer) {
+		t.Fatal("explicit browser and computer grants should be allowed")
+	}
+	if AllowsCap(uiRaw, "laptop", CapRead) {
+		t.Fatal("ungranted read should be denied")
+	}
 }

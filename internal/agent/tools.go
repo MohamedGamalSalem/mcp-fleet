@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,13 +36,122 @@ type Executor struct {
 	Awake           *awake
 	// Docker is nil unless the operator turned the sandbox on.
 	Docker *Docker
+	// Browser is nil unless browser_origins is configured.
+	Browser *Browser
+	// Computer is nil unless computer_use is enabled.
+	Computer *Computer
 
 	mu        sync.Mutex
 	transfers map[string]*transferFile
 }
 
-// Exec runs one local tool. name is the agent tool name, not the MCP name.
+// Exec runs one local tool and returns its text content. name is the agent
+// tool name, not the MCP name.
 func (e *Executor) Exec(ctx context.Context, name string, args map[string]any) (string, error) {
+	res, err := e.ExecResult(ctx, name, args)
+	if err != nil {
+		return "", err
+	}
+	return res.Content, nil
+}
+
+// ExecResult runs one local tool and returns its full ToolResult, including
+// optional image bytes.
+func (e *Executor) ExecResult(ctx context.Context, name string, args map[string]any) (protocol.ToolResult, error) {
+	switch name {
+	case "browser":
+		if e.Browser == nil {
+			return protocol.ToolResult{}, errors.New("browser tool is disabled; configure browser_origins on the agent")
+		}
+		var in BrowserRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.Browser.Validate(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if BrowserActionNeedsApproval(in.Action) {
+			if err := e.gate(ctx, "browser", browserApprovalDetail(in)); err != nil {
+				return protocol.ToolResult{}, err
+			}
+		}
+		return e.Browser.Call(ctx, in)
+	case "computer_screenshot":
+		if e.Computer == nil {
+			return protocol.ToolResult{}, errors.New("computer use is disabled; enable computer_use on the agent")
+		}
+		var in ComputerScreenshotRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := ValidateScreenshot(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.gate(ctx, "computer_screenshot", in.ApprovalDetail()); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return e.Computer.Screenshot(ctx, in)
+	case "computer_action":
+		if e.Computer == nil {
+			return protocol.ToolResult{}, errors.New("computer use is disabled; enable computer_use on the agent")
+		}
+		var in ComputerActionRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := ValidateAction(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.gate(ctx, "computer_action", in.ApprovalDetail()); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return e.Computer.Action(ctx, in)
+	default:
+		text, err := e.execText(ctx, name, args)
+		if err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return protocol.ToolResult{OK: true, Content: text}, nil
+	}
+}
+
+func browserApprovalDetail(in BrowserRequest) string {
+	action := sanitizeApprovalText(strings.TrimSpace(in.Action))
+	if action == "" {
+		action = "unknown"
+	}
+	switch action {
+	case "goto":
+		if u, err := url.Parse(strings.TrimSpace(in.URL)); err == nil && u.Scheme != "" && u.Host != "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.ForceQuery = false
+			u.Fragment = ""
+			u.RawFragment = ""
+			return "goto " + sanitizeApprovalText(u.String())
+		}
+		return "goto"
+	case "click":
+		if sel := sanitizeApprovalText(strings.TrimSpace(in.Selector)); sel != "" {
+			return "click " + sel
+		}
+		return "click"
+	case "fill":
+		if sel := sanitizeApprovalText(strings.TrimSpace(in.Selector)); sel != "" {
+			return "fill " + sel + " (redacted)"
+		}
+		return "fill (redacted)"
+	case "press":
+		if key := sanitizeApprovalText(strings.TrimSpace(in.Key)); key != "" {
+			return "press " + key
+		}
+		return "press"
+	default:
+		return action
+	}
+}
+
+func (e *Executor) execText(ctx context.Context, name string, args map[string]any) (string, error) {
 	switch name {
 	case "run_command":
 		var in struct {
@@ -364,40 +474,121 @@ func (e *Executor) search(ctx context.Context, path, pattern, glob string) (stri
 		return "", err
 	}
 	if _, err := exec.LookPath("rg"); err == nil {
-		return searchRG(ctx, resolved, pattern, glob)
+		return searchRG(ctx, e.Policy, resolved, pattern, glob)
 	}
 	return searchWalk(ctx, e.Policy, resolved, pattern, glob)
 }
 
-func searchRG(ctx context.Context, root, pattern, glob string) (string, error) {
+func searchRG(ctx context.Context, policy sandbox.Policy, root, pattern, glob string) (string, error) {
 	args := []string{
+		"--no-config",
 		"--line-number",
 		"--no-heading",
+		"--with-filename",
 		"--color", "never",
 		"--max-count", "50",
 		"--max-filesize", "1M",
+		"-0",
 	}
 	if glob != "" {
-		args = append(args, "--glob", glob)
+		args = append(args, "--glob="+glob)
+	}
+	// Denylist globs come after the caller's glob so they cannot be overridden.
+	for _, pat := range policy.Denylist {
+		if pat == "" {
+			continue
+		}
+		args = append(args, "--glob=!"+pat, "--glob=!**/"+pat+"/**")
 	}
 	args = append(args, "--", pattern, root)
-	cmd := exec.CommandContext(ctx, "rg", args...)
-	out, err := cmd.CombinedOutput()
-	text := limits.Truncate(string(out), limits.MaxToolOutput)
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, "rg", args...)
+	stderr := &limitBuffer{limit: 8 << 10}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 1 {
-			return "(no matches)", nil
-		}
-		if text == "" {
-			return "", err
-		}
-		return "", fmt.Errorf("%w\n%s", err, text)
+		return "", err
 	}
-	if strings.TrimSpace(text) == "" {
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	rd := bufio.NewReaderSize(stdout, 64*1024)
+	var b strings.Builder
+	allowed := map[string]bool{}
+	truncated := false
+	for {
+		line, rerr := rd.ReadBytes('\n')
+		if len(line) > 0 {
+			line = bytes.TrimSuffix(line, []byte{'\n'})
+			if nul := bytes.IndexByte(line, 0); nul > 0 {
+				filePath := string(line[:nul])
+				if filepath.IsAbs(filePath) {
+					ok, seen := allowed[filePath]
+					if !seen {
+						_, perr := policy.Resolve(filePath)
+						ok = perr == nil
+						allowed[filePath] = ok
+					}
+					if ok {
+						b.WriteString(filePath)
+						b.WriteByte(':')
+						b.Write(line[nul+1:])
+						b.WriteByte('\n')
+						if b.Len() > limits.MaxToolOutput {
+							truncated = true
+							cancel()
+							break
+						}
+					}
+				}
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	waitErr := cmd.Wait()
+	if truncated && ctx.Err() == nil {
+		return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+	}
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if ee.ExitCode() == 1 {
+				return "(no matches)", nil
+			}
+			if ee.ExitCode() == 2 && b.Len() > 0 {
+				return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+			}
+		}
+		errText := limits.Truncate(strings.TrimSpace(stderr.buf.String()), limits.MaxToolOutput)
+		if errText == "" {
+			return "", waitErr
+		}
+		return "", fmt.Errorf("%w\n%s", waitErr, errText)
+	}
+	if b.Len() == 0 {
 		return "(no matches)", nil
 	}
-	return text, nil
+	return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+}
+
+type limitBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (l *limitBuffer) Write(p []byte) (int, error) {
+	rem := l.limit - l.buf.Len()
+	if rem > 0 {
+		if len(p) <= rem {
+			l.buf.Write(p)
+		} else {
+			l.buf.Write(p[:rem])
+		}
+	}
+	return len(p), nil
 }
 
 func searchWalk(ctx context.Context, policy sandbox.Policy, root, pattern, glob string) (string, error) {

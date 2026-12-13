@@ -17,6 +17,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	fleetauth "github.com/MohamedGamalSalem/mcp-fleet/internal/auth"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/limits"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/peer"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/protocol"
@@ -197,40 +198,41 @@ func (s *Server) handleEnroll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
-	m, err := s.Store.AuthenticateMachine(bearerToken(r))
+	raw := bearerToken(r)
+	m, err := s.Store.AuthenticateMachine(raw)
 	if err != nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	credHash := fleetauth.HashSecret(raw)
 	var sess *peer.Session
-	held := false
 	sess, err = peer.Accept(w, r, func(ctx context.Context, msg protocol.Message) protocol.Message {
-		return s.onAgentRequest(m.Name, sess, &held, msg)
+		return s.onAgentRequest(m.ID, credHash, sess, msg)
 	})
 	if err != nil {
 		s.Log.Warn("agent upgrade failed", "machine", m.Name, "error", err)
 		return
 	}
-	defer func() {
-		if held {
-			s.Hub.Remove(m.Name, sess)
-		}
-	}()
+	defer s.Hub.Remove(m.Name, sess)
 	sess.Log = s.Log
-	sess.OnNote = func(msg protocol.Message) { s.onAgentNote(m.Name, msg) }
+	sess.OnNote = func(msg protocol.Message) { s.onAgentNote(m.ID, credHash, sess, msg) }
 	if err := s.Store.Touch(m.ID); err != nil {
-		s.Log.Warn("touch machine", "machine", m.Name, "error", err)
+		s.Log.Warn("touch machine", "machine_id", m.ID, "error", err)
 	}
 	go s.pumpHeartbeat(sess)
-	go s.watchRevoke(m.Name, sess)
+	go s.watchRevoke(m.ID, credHash, sess)
 	if err := sess.Serve(r.Context()); err != nil && !errors.Is(err, context.Canceled) {
-		s.Log.Info("agent disconnected", "machine", m.Name, "error", err.Error())
+		name := m.Name
+		if cur, gerr := s.Store.GetMachineByID(m.ID); gerr == nil && cur.Name != "" {
+			name = cur.Name
+		}
+		s.Log.Info("agent disconnected", "machine", name, "machine_id", m.ID, "error", err.Error())
 	}
 }
 
 // watchRevoke closes the live socket soon after the machine is revoked,
 // including when the revoke was written by another process.
-func (s *Server) watchRevoke(name string, sess *peer.Session) {
+func (s *Server) watchRevoke(machineID string, credHash []byte, sess *peer.Session) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {
@@ -238,13 +240,10 @@ func (s *Server) watchRevoke(name string, sess *peer.Session) {
 		case <-sess.Done():
 			return
 		case <-t.C:
-			m, err := s.Store.GetMachine(name)
-			if err == nil && m.RevokedAt != nil {
-				if s.Hub.Online(name) {
-					s.Hub.Close(name)
-				} else {
-					sess.Close()
-				}
+			active, err := s.Store.MachineActiveWithCredential(machineID, credHash)
+			if err == nil && !active {
+				s.Hub.Remove("", sess)
+				sess.Close()
 				return
 			}
 		}
@@ -264,48 +263,95 @@ func (s *Server) pumpHeartbeat(sess *peer.Session) {
 	}
 }
 
-func (s *Server) onAgentRequest(name string, sess *peer.Session, held *bool, msg protocol.Message) protocol.Message {
+func (s *Server) onAgentRequest(machineID string, credHash []byte, sess *peer.Session, msg protocol.Message) protocol.Message {
 	switch msg.Type {
 	case protocol.TypeHello:
 		var hello protocol.Hello
 		if err := protocol.Decode(msg.Payload, &hello); err != nil {
 			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{Error: "bad hello"})}
 		}
-		if sess == nil || !s.Hub.Add(name, sess) {
-			s.Log.Warn("rejected duplicate agent", "machine", name)
+		if sess == nil {
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{Error: "connection closed"})}
+		}
+		select {
+		case <-sess.Done():
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{Error: "connection closed"})}
+		default:
+		}
+		active, err := s.Store.MachineActiveWithCredential(machineID, credHash)
+		if err != nil || !active {
+			sess.Close()
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+				Error: "machine revoked",
+			})}
+		}
+		cur, err := s.Store.GetMachineByID(machineID)
+		if err != nil || cur.RevokedAt != nil {
+			sess.Close()
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+				Error: "machine revoked",
+			})}
+		}
+		if !s.Hub.Add(cur.Name, sess) {
+			s.Log.Warn("rejected duplicate agent", "machine", cur.Name)
 			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
 				Error: "machine already connected",
 			})}
 		}
-		*held = true
-		if err := s.Store.UpdateMachineInfo(name, hello.Hostname, hello.OS, hello.Arch, hello.Version); err != nil {
-			s.Log.Warn("update machine info", "machine", name, "error", err)
+		select {
+		case <-sess.Done():
+			s.Hub.Remove(cur.Name, sess)
+			return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
+				Error: "connection closed",
+			})}
+		default:
+		}
+		if latest, err := s.Store.GetMachineByID(machineID); err == nil && latest.Name != cur.Name {
+			s.Hub.Rename(cur.Name, latest.Name)
+			cur = latest
+		}
+		if err := s.Store.UpdateMachineInfoByID(machineID, hello.Hostname, hello.OS, hello.Arch, hello.Version); err != nil {
+			s.Log.Warn("update machine info", "machine_id", machineID, "error", err)
 		}
 		return protocol.Message{Type: protocol.TypeWelcome, Payload: protocol.Encode(protocol.Welcome{
 			OK:                true,
 			HeartbeatInterval: int(limits.HeartbeatInterval / time.Second),
 		})}
 	case protocol.TypeJobEvent:
-		s.recordJobEvent(name, msg)
+		if !s.Hub.Has(sess) {
+			return protocol.Message{Type: protocol.TypeJobEvent + "_result", Payload: protocol.Encode(protocol.Ack{Error: "not registered"})}
+		}
+		s.recordJobEvent(machineID, msg)
 		return protocol.Message{Type: protocol.TypeJobEvent + "_result", Payload: protocol.Encode(protocol.Ack{OK: true})}
+	case protocol.TypeSessionEvent:
+		if !s.Hub.Has(sess) {
+			return protocol.Message{Type: protocol.TypeSessionEvent + "_result", Payload: protocol.Encode(protocol.Ack{Error: "not registered"})}
+		}
+		s.recordSessionEvent(msg)
+		return protocol.Message{Type: protocol.TypeSessionEvent + "_result", Payload: protocol.Encode(protocol.Ack{OK: true})}
 	default:
 		return protocol.Message{Type: msg.Type + "_result", Payload: protocol.Encode(protocol.Ack{Error: "unknown request"})}
 	}
 }
 
-func (s *Server) onAgentNote(name string, msg protocol.Message) {
+func (s *Server) onAgentNote(machineID string, credHash []byte, sess *peer.Session, msg protocol.Message) {
+	if !s.Hub.Has(sess) {
+		return
+	}
 	switch msg.Type {
 	case protocol.TypeHeartbeat:
-		if err := s.Store.TouchByName(name); err != nil {
-			s.Log.Warn("heartbeat", "machine", name, "error", err)
+		active, err := s.Store.MachineActiveWithCredential(machineID, credHash)
+		if err == nil && !active {
+			s.Log.Info("closing revoked machine", "machine_id", machineID)
+			s.Hub.Remove("", sess)
+			sess.Close()
+			return
 		}
-		m, err := s.Store.GetMachine(name)
-		if err == nil && m.RevokedAt != nil {
-			s.Log.Info("closing revoked machine", "machine", name)
-			s.Hub.Close(name)
+		if err := s.Store.Touch(machineID); err != nil {
+			s.Log.Warn("heartbeat", "machine_id", machineID, "error", err)
 		}
 	case protocol.TypeJobEvent:
-		s.recordJobEvent(name, msg)
+		s.recordJobEvent(machineID, msg)
 	case protocol.TypeSessionEvent:
 		s.recordSessionEvent(msg)
 	}
@@ -321,13 +367,13 @@ func (s *Server) recordSessionEvent(msg protocol.Message) {
 	}
 }
 
-func (s *Server) recordJobEvent(name string, msg protocol.Message) {
+func (s *Server) recordJobEvent(machineID string, msg protocol.Message) {
 	var ev protocol.JobEvent
 	if err := protocol.Decode(msg.Payload, &ev); err != nil {
 		return
 	}
 	if err := s.Store.UpdateJob(ev.ID, ev.Status, ev.ExitCode, ev.Error); err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.Log.Warn("job event", "machine", name, "job", ev.ID, "error", err)
+		s.Log.Warn("job event", "machine_id", machineID, "job", ev.ID, "error", err)
 	}
 }
 
@@ -341,8 +387,9 @@ func bearerToken(r *http.Request) string {
 
 // ipLimit is a small fixed-window counter used to slow enrollment guessing.
 type ipLimit struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
+	mu        sync.Mutex
+	hits      map[string][]time.Time
+	lastSweep time.Time
 }
 
 func (l *ipLimit) allow(key string) bool {
@@ -353,6 +400,10 @@ func (l *ipLimit) allow(key string) bool {
 	defer l.mu.Unlock()
 	if l.hits == nil {
 		l.hits = map[string][]time.Time{}
+	}
+	if len(l.hits) > 256 && now.Sub(l.lastSweep) >= time.Minute {
+		l.sweepLocked(cut)
+		l.lastSweep = now
 	}
 	prev := l.hits[key]
 	kept := prev[:0]
@@ -367,6 +418,22 @@ func (l *ipLimit) allow(key string) bool {
 	}
 	l.hits[key] = append(kept, now)
 	return true
+}
+
+func (l *ipLimit) sweepLocked(cut time.Time) {
+	for k, prev := range l.hits {
+		kept := prev[:0]
+		for _, ts := range prev {
+			if ts.After(cut) {
+				kept = append(kept, ts)
+			}
+		}
+		if len(kept) == 0 {
+			delete(l.hits, k)
+		} else {
+			l.hits[k] = kept
+		}
+	}
 }
 
 func (s *Server) authorize(ctx context.Context, req *mcp.CallToolRequest, machine, cap string) error {

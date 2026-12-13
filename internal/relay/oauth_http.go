@@ -267,6 +267,7 @@ func (s *Server) showAuthorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
@@ -344,6 +345,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	if !s.allowOAuth(w, r) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		oauthErr(w, http.StatusBadRequest, "invalid_request", "form body is required")
 		return
@@ -410,6 +412,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if !s.allowOAuth(w, r) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		oauthErr(w, http.StatusBadRequest, "invalid_request", "form body is required")
 		return
@@ -517,7 +520,9 @@ type consentData struct {
 	Error      string
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
+var consentTmpl = template.Must(template.New("consent").Funcs(template.FuncMap{
+	"defaultChecked": fleetoauth.DefaultCheckedCap,
+}).Parse(`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -545,7 +550,7 @@ code { font-family: ui-monospace, monospace; }
 <legend>{{.}}</legend>
 {{$m := .}}
 {{range $.Caps}}
-<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}" checked> {{.}}</label>
+<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if defaultChecked .}} checked{{end}}> {{.}}</label>
 {{end}}
 </fieldset>
 {{end}}

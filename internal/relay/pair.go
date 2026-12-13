@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -136,9 +135,9 @@ func (s *Server) handlePairAdmin(w http.ResponseWriter, r *http.Request) {
 		s.pairLogin(w, r)
 		return
 	}
-	sess, ok := s.pairSession(r)
+	sess, ok := s.adminSession(r)
 	if r.URL.Path == "/admin/pair/approve" && r.Method == http.MethodPost {
-		if !ok || !s.pairPostOK(w, r, sess) {
+		if !ok || !s.adminPostOK(w, r, sess) {
 			if ok {
 				return
 			}
@@ -187,42 +186,8 @@ func (s *Server) pairLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "login failed", http.StatusInternalServerError)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name: "fleet_admin", Value: raw, Path: "/admin", HttpOnly: true,
-		SameSite: http.SameSiteStrictMode, Secure: strings.HasPrefix(s.origin(r), "https://"),
-		MaxAge: int((12 * time.Hour).Seconds()),
-	})
+	http.SetCookie(w, s.adminCookie(r, raw))
 	http.Redirect(w, r, "/admin/pair", http.StatusSeeOther)
-}
-
-func (s *Server) pairSession(r *http.Request) (store.AdminSession, bool) {
-	c, err := r.Cookie("fleet_admin")
-	if err != nil {
-		return store.AdminSession{}, false
-	}
-	sess, err := s.Store.AdminSessionByToken(c.Value)
-	if err != nil {
-		return store.AdminSession{}, false
-	}
-	return sess, true
-}
-
-func (s *Server) pairPostOK(w http.ResponseWriter, r *http.Request, sess store.AdminSession) bool {
-	if !s.sameOrigin(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest)
-		return false
-	}
-	got := r.FormValue("csrf")
-	if len(got) != len(sess.CSRF) || subtle.ConstantTimeCompare([]byte(got), []byte(sess.CSRF)) != 1 {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return false
-	}
-	return true
 }
 
 func (s *Server) finishPairApproval(code string) error {

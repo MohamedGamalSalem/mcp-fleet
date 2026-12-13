@@ -36,6 +36,9 @@ func Catalog() []ToolDoc {
 		{Name: "session_read", Description: "Read terminal output from an absolute byte offset. Pass next_offset back to read what followed.", Input: reflect.TypeOf(sessionReadIn{})},
 		{Name: "list_sessions", Description: "List interactive terminals on a machine. Omit machine to list every terminal this token may see.", Input: reflect.TypeOf(sessionListIn{})},
 		{Name: "kill_session", Description: "Stop an interactive terminal.", Input: reflect.TypeOf(sessionIDIn{})},
+		{Name: "browser", Description: "Drive a local browser on a machine inside its configured origin allow-list. Actions: goto, snapshot, screenshot, click, fill, press, back, reload, close. Disabled unless browser_origins is configured on the agent.", Input: reflect.TypeOf(browserIn{})},
+		{Name: "computer_screenshot", Description: "Capture a screenshot of a machine's desktop. Off unless computer_use is enabled on the agent, and gated by the agent's approval switch.", Input: reflect.TypeOf(computerScreenshotIn{})},
+		{Name: "computer_action", Description: "Send a mouse or keyboard event on a machine's desktop. Actions: click, double_click, right_click, move, drag, scroll, type, key. Off unless computer_use is enabled on the agent, and gated by the agent's approval switch.", Input: reflect.TypeOf(computerActionIn{})},
 		{Name: "search_tools", Description: "Search the tools this client can call. query is matched against the name and description. Hidden tools are omitted. An alias is listed under the name the client calls.", Input: reflect.TypeOf(searchToolsIn{})},
 	}
 }
@@ -142,6 +145,10 @@ func jsonType(t reflect.Type) string {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
 		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return "integer"
+	case reflect.Float32, reflect.Float64:
+		return "number"
+	case reflect.Slice, reflect.Array:
+		return "array"
 	case reflect.Map, reflect.Struct:
 		return "object"
 	default:

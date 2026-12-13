@@ -138,7 +138,7 @@ func (s *Sessions) finish(sess *session, status string, code *int, errMsg string
 	sess.exit = code
 	sess.errMsg = errMsg
 	s.mu.Unlock()
-	close(sess.done)
+	defer close(sess.done)
 	if onEvent != nil {
 		onEvent(protocol.SessionEvent{ID: sess.id, Status: status, ExitCode: code, Error: errMsg})
 	}
@@ -191,6 +191,25 @@ func (s *Sessions) List() []protocol.SessionView {
 		}
 		out = append(out, protocol.SessionView{
 			OK: true, ID: sess.id, Command: sess.command, Status: sess.status, ExitCode: sess.exit,
+		})
+	}
+	return out
+}
+
+// Snapshot lists current sessions so a reconnected agent can refresh the relay.
+func (s *Sessions) Snapshot() []protocol.SessionEvent {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]protocol.SessionEvent, 0, len(s.all))
+	for _, sess := range s.all {
+		out = append(out, protocol.SessionEvent{
+			ID:       sess.id,
+			Status:   sess.status,
+			ExitCode: sess.exit,
+			Error:    sess.errMsg,
 		})
 	}
 	return out
@@ -287,7 +306,8 @@ func (b *byteBuf) append(p []byte) {
 	b.buf = append(b.buf, p...)
 	if len(b.buf) > sessionBuffer {
 		drop := len(b.buf) - sessionBuffer
-		b.buf = append([]byte(nil), b.buf[drop:]...)
+		copy(b.buf, b.buf[drop:])
+		b.buf = b.buf[:sessionBuffer]
 		b.base += drop
 	}
 }

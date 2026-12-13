@@ -1,13 +1,10 @@
 # Roadmap
 
-OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, the optional listener controls (`--allow`, `--client-ca`), the checksum-verified installer (`scripts/install.sh`), the web dashboard at `/admin`, device pairing (`fleet-agent enroll` without `--code`, `fleet-relay devices approve`, `/admin/pair`), and `fleet-tray` (a menu-bar app when built with `-tags tray` and cgo). The items below are not.
+OAuth 2.1 for MCP clients, including per-machine capability grants and optional expiry on static bearer tokens, is in the tree. So is the redacted audit log (`fleet-relay audit list`), the default block on `sudo` and shutdown commands, keep-awake while a command or job runs, `fleet-agent service install`, interactive terminals (`start_session`, `session_write`, `session_read`, `list_sessions`, `kill_session`), the tool catalog (`search_tools`, `fleet-relay catalog hide`, `fleet-relay catalog alias`), the optional Docker sandbox for `run_command` and `start_job`, the optional listener controls (`--allow`, `--client-ca`), the checksum-verified installer (`scripts/install.sh`), the web dashboard at `/admin`, device pairing (`fleet-agent enroll` without `--code`, `fleet-relay devices approve`, `/admin/pair`), `fleet-tray` (a menu-bar app when built with `-tags tray` and cgo), the Playwright `browser` tool (with its own `browser_origins` allow-list), and opt-in macOS and Windows computer use (`computer_screenshot`, `computer_action`). The items below are not.
 
 
 ## Later in v0.2
 
-- **Playwright browser tool.** An agent-side tool that drives a local browser, with its own allow-list of origins, separate from the filesystem roots.
-- **macOS Computer Use.** Screenshots and input events on a Mac, off unless the operator turns it on, and covered by the same approval switch as `run_command`.
-- **Windows computer use.** The same class of tool on Windows, off by default.
 - **P2P / LAN file transfer.** `transfer_file` already takes a `mode`. Only `relay` is accepted. `p2p` will negotiate a direct path and keep the relay on the signaling path.
 - **Fan-out.** One prompt's tool calls applied to several machines, with a per-machine result.
 - **Proxy third-party MCP servers.** Register an upstream MCP server and expose its tools next to the machine tools, using the same hide and alias catalog.

@@ -107,6 +107,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.ConsumeApproval(r.FormValue("code")); err != nil {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusUnauthorized)
 		s.renderAdmin(w, "login", adminView{Error: "login rejected"})
 		return
@@ -194,7 +195,9 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 	switch r.URL.Path {
 	case "/admin/logout":
 		_ = s.Store.DeleteAdminSession(sess.ID)
-		http.SetCookie(w, &http.Cookie{Name: adminCookie, Value: "", Path: "/admin", MaxAge: -1, HttpOnly: true})
+		c := s.adminCookie(r, "")
+		c.MaxAge = -1
+		http.SetCookie(w, c)
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
 	case "/admin/devices/rename":
 		oldName := r.FormValue("name")
