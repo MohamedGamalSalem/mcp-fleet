@@ -138,6 +138,7 @@ func (s *Store) RenameMachine(oldName, newName string) error {
 		`UPDATE jobs SET machine_name = ? WHERE machine_name = ?`,
 		`UPDATE sessions SET machine_name = ? WHERE machine_name = ?`,
 		`UPDATE audit_events SET machine = ? WHERE machine = ?`,
+		`UPDATE pairing_codes SET machine_name = ? WHERE machine_name = ?`,
 	} {
 		if _, err := tx.Exec(stmt, newName, oldName); err != nil {
 			return err

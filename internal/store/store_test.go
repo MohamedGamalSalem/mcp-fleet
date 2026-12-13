@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/auth"
 )
 
 func openTest(t *testing.T) *Store {
@@ -191,5 +193,208 @@ func TestJobMetadata(t *testing.T) {
 	}
 	if _, err := s.GetJob("missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestGetMachineByID(t *testing.T) {
+	s := openTest(t)
+	code, err := s.CreateEnrollment("box", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, err := s.Enroll(code, "box", "h", "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RenameMachine("box", "desk"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.GetMachineByID(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != id || m.Name != "desk" {
+		t.Fatalf("got %+v", m)
+	}
+	if _, err := s.GetMachineByID("mch_missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestReenrollAndRepairClearPaused(t *testing.T) {
+	s := openTest(t)
+
+	// Pause -> revoke -> re-enroll.
+	code, err := s.CreateEnrollment("box", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Enroll(code, "box", "h", "linux", "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMachinePaused("box", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeMachine("box"); err != nil {
+		t.Fatal(err)
+	}
+	code2, err := s.CreateEnrollment("box", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Enroll(code2, "box", "h", "linux", "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := s.GetMachine("box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RevokedAt != nil || m.PausedAt != nil {
+		t.Fatalf("after re-enroll: revoked=%v paused=%v", m.RevokedAt, m.PausedAt)
+	}
+
+	// Pause -> revoke -> re-pair.
+	if err := s.SetMachinePaused("box", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RevokeMachine("box"); err != nil {
+		t.Fatal(err)
+	}
+	credHash := make([]byte, 32)
+	credHash[0] = 42
+	if err := s.CreatePairing("box", "ABCD-EFGH-JK", "h", "linux", "amd64", credHash, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApprovePairing("ABCD-EFGH-JK"); err != nil {
+		t.Fatal(err)
+	}
+	m, err = s.GetMachine("box")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RevokedAt != nil || m.PausedAt != nil {
+		t.Fatalf("after re-pair: revoked=%v paused=%v", m.RevokedAt, m.PausedAt)
+	}
+}
+
+func TestUpdateJobAndSessionMonotonic(t *testing.T) {
+	s := openTest(t)
+
+	if err := s.UpdateJob("missing", "completed", nil, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing job: %v", err)
+	}
+	if err := s.CreateJob("j1", "box", "echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	zero := 0
+	if err := s.UpdateJob("j1", "completed", &zero, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateJob("j1", "running", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	j1, err := s.GetJob("j1")
+	if err != nil || j1.Status != "completed" || j1.FinishedAt == nil {
+		t.Fatalf("job regressed: %+v (%v)", j1, err)
+	}
+
+	if err := s.CreateJob("j2", "box", "sleep 30"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateJob("j2", "cancelled", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateJob("j2", "failed", nil, "signal: killed"); err != nil {
+		t.Fatal(err)
+	}
+	j2, err := s.GetJob("j2")
+	if err != nil || j2.Status != "cancelled" {
+		t.Fatalf("cancelled job overwritten: %+v (%v)", j2, err)
+	}
+
+	if err := s.UpdateSession("missing", "exited", nil, ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing session: %v", err)
+	}
+	if err := s.CreateSession("s1", "box", "echo ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSession("s1", "exited", &zero, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSession("s1", "running", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := s.GetSession("s1")
+	if err != nil || s1.Status != "exited" || s1.FinishedAt == nil {
+		t.Fatalf("session regressed: %+v (%v)", s1, err)
+	}
+
+	if err := s.CreateSession("s2", "box", "cat"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSession("s2", "killed", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpdateSession("s2", "failed", nil, "signal: killed"); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := s.GetSession("s2")
+	if err != nil || s2.Status != "killed" {
+		t.Fatalf("killed session overwritten: %+v (%v)", s2, err)
+	}
+}
+
+func TestMachineActiveWithCredential(t *testing.T) {
+	s := openTest(t)
+	code, err := s.CreateEnrollment("box", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, cred1, err := s.Enroll(code, "box", "h", "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1 := auth.HashSecret(cred1)
+
+	ok, err := s.MachineActiveWithCredential(id, h1)
+	if err != nil || !ok {
+		t.Fatalf("active fresh: ok=%v err=%v", ok, err)
+	}
+	if err := s.RenameMachine("box", "desk"); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = s.MachineActiveWithCredential(id, h1)
+	if err != nil || !ok {
+		t.Fatalf("active after rename: ok=%v err=%v", ok, err)
+	}
+	if err := s.RevokeMachine("desk"); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = s.MachineActiveWithCredential(id, h1)
+	if err != nil || ok {
+		t.Fatalf("active after revoke: ok=%v err=%v", ok, err)
+	}
+	code2, err := s.CreateEnrollment("desk", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id2, cred2, err := s.Enroll(code2, "desk", "h", "linux", "amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id2 != id {
+		t.Fatalf("re-enroll id changed: %q vs %q", id2, id)
+	}
+	ok, err = s.MachineActiveWithCredential(id, h1)
+	if err != nil || ok {
+		t.Fatalf("old cred still active after re-enroll: ok=%v err=%v", ok, err)
+	}
+	ok, err = s.MachineActiveWithCredential(id, auth.HashSecret(cred2))
+	if err != nil || !ok {
+		t.Fatalf("new cred not active after re-enroll: ok=%v err=%v", ok, err)
+	}
+	ok, err = s.MachineActiveWithCredential("mch_missing", h1)
+	if err != nil || ok {
+		t.Fatalf("missing machine: ok=%v err=%v", ok, err)
 	}
 }

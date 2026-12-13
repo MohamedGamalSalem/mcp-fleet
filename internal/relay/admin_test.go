@@ -145,6 +145,9 @@ func TestAdminDashboard(t *testing.T) {
 	if used.Code != http.StatusUnauthorized {
 		t.Fatalf("reused approval %d", used.Code)
 	}
+	if ct := used.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("401 login Content-Type %q, want text/html", ct)
+	}
 	_ = context.Background()
 }
 
@@ -242,5 +245,29 @@ func TestAdminSecureCookie(t *testing.T) {
 	c := rec.Result().Cookies()[0]
 	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
 		t.Fatalf("cookie secure=%v httpOnly=%v sameSite=%v", c.Secure, c.HttpOnly, c.SameSite)
+	}
+
+	pageReq := httptest.NewRequest(http.MethodGet, "https://fleet.example.com/admin", nil)
+	pageReq.Host = "fleet.example.com"
+	pageReq.RemoteAddr = "127.0.0.1:9"
+	pageReq.AddCookie(&http.Cookie{Name: "fleet_admin", Value: c.Value})
+	pageRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(pageRec, pageReq)
+	csrf := csrfToken(t, pageRec.Body.String())
+
+	logoutReq := httptest.NewRequest(http.MethodPost, "https://fleet.example.com/admin/logout", strings.NewReader(url.Values{"csrf": {csrf}}.Encode()))
+	logoutReq.Host = "fleet.example.com"
+	logoutReq.RemoteAddr = "127.0.0.1:9"
+	logoutReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	logoutReq.Header.Set("Origin", "https://fleet.example.com")
+	logoutReq.AddCookie(&http.Cookie{Name: "fleet_admin", Value: c.Value})
+	logoutRec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(logoutRec, logoutReq)
+	if logoutRec.Code != http.StatusSeeOther {
+		t.Fatalf("logout %d %s", logoutRec.Code, logoutRec.Body.String())
+	}
+	lc := logoutRec.Result().Cookies()[0]
+	if lc.Name != "fleet_admin" || lc.MaxAge >= 0 || !lc.Secure || !lc.HttpOnly || lc.SameSite != http.SameSiteStrictMode {
+		t.Fatalf("logout cookie name=%q maxAge=%d secure=%v httpOnly=%v sameSite=%v", lc.Name, lc.MaxAge, lc.Secure, lc.HttpOnly, lc.SameSite)
 	}
 }

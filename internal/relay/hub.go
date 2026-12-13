@@ -96,6 +96,21 @@ func (h *Hub) Online(name string) bool {
 	return ok
 }
 
+// Has reports whether c is currently registered under any name.
+func (h *Hub) Has(c Caller) bool {
+	if c == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, cur := range h.conns {
+		if cur == c {
+			return true
+		}
+	}
+	return false
+}
+
 // Call sends payload to machine and decodes the reply into out.
 // A reply with ok:false is returned as an error.
 func (h *Hub) Call(ctx context.Context, machine, typ string, payload any, out any) error {

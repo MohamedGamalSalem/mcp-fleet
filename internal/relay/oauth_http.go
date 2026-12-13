@@ -267,6 +267,7 @@ func (s *Server) showAuthorize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
@@ -344,6 +345,7 @@ func (s *Server) handleToken(w http.ResponseWriter, r *http.Request) {
 	if !s.allowOAuth(w, r) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		oauthErr(w, http.StatusBadRequest, "invalid_request", "form body is required")
 		return
@@ -410,6 +412,7 @@ func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
 	if !s.allowOAuth(w, r) {
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
 		oauthErr(w, http.StatusBadRequest, "invalid_request", "form body is required")
 		return

@@ -158,7 +158,7 @@ func (s *Store) ApprovePairing(code string) (string, error) {
 			return "", ErrExists
 		}
 		_, err = tx.Exec(
-			`UPDATE machines SET credential_hash = ?, hostname = ?, os = ?, arch = ?, revoked_at = NULL WHERE id = ?`,
+			`UPDATE machines SET credential_hash = ?, hostname = ?, os = ?, arch = ?, revoked_at = NULL, paused_at = NULL WHERE id = ?`,
 			credHash, hostname, osName, arch, machineID,
 		)
 	}
