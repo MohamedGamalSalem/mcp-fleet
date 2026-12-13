@@ -7,7 +7,10 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 RUN=$(mktemp -d)
-PROJECT="mcp-fleet-e2e-$(basename "$RUN" | tr '[:upper:]' '[:lower:]')"
+PROJECT_RUN=$(basename "$RUN" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/-/g; s/^[^a-z0-9]*//')
+[[ -n "$PROJECT_RUN" ]] || PROJECT_RUN=$(date +%s%N)
+PROJECT="fleet-e2e-$PROJECT_RUN"
+[[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name: $PROJECT" >&2; exit 1; }
 LOG=$RUN/logs
 mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
 compose() {
