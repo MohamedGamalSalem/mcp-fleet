@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,13 +36,122 @@ type Executor struct {
 	Awake           *awake
 	// Docker is nil unless the operator turned the sandbox on.
 	Docker *Docker
+	// Browser is nil unless browser_origins is configured.
+	Browser *Browser
+	// Computer is nil unless computer_use is enabled.
+	Computer *Computer
 
 	mu        sync.Mutex
 	transfers map[string]*transferFile
 }
 
-// Exec runs one local tool. name is the agent tool name, not the MCP name.
+// Exec runs one local tool and returns its text content. name is the agent
+// tool name, not the MCP name.
 func (e *Executor) Exec(ctx context.Context, name string, args map[string]any) (string, error) {
+	res, err := e.ExecResult(ctx, name, args)
+	if err != nil {
+		return "", err
+	}
+	return res.Content, nil
+}
+
+// ExecResult runs one local tool and returns its full ToolResult, including
+// optional image bytes.
+func (e *Executor) ExecResult(ctx context.Context, name string, args map[string]any) (protocol.ToolResult, error) {
+	switch name {
+	case "browser":
+		if e.Browser == nil {
+			return protocol.ToolResult{}, errors.New("browser tool is disabled; configure browser_origins on the agent")
+		}
+		var in BrowserRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.Browser.Validate(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if BrowserActionNeedsApproval(in.Action) {
+			if err := e.gate(ctx, "browser", browserApprovalDetail(in)); err != nil {
+				return protocol.ToolResult{}, err
+			}
+		}
+		return e.Browser.Call(ctx, in)
+	case "computer_screenshot":
+		if e.Computer == nil {
+			return protocol.ToolResult{}, errors.New("computer use is disabled; enable computer_use on the agent")
+		}
+		var in ComputerScreenshotRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := ValidateScreenshot(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.gate(ctx, "computer_screenshot", in.ApprovalDetail()); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return e.Computer.Screenshot(ctx, in)
+	case "computer_action":
+		if e.Computer == nil {
+			return protocol.ToolResult{}, errors.New("computer use is disabled; enable computer_use on the agent")
+		}
+		var in ComputerActionRequest
+		if err := bind(args, &in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := ValidateAction(in); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		if err := e.gate(ctx, "computer_action", in.ApprovalDetail()); err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return e.Computer.Action(ctx, in)
+	default:
+		text, err := e.execText(ctx, name, args)
+		if err != nil {
+			return protocol.ToolResult{}, err
+		}
+		return protocol.ToolResult{OK: true, Content: text}, nil
+	}
+}
+
+func browserApprovalDetail(in BrowserRequest) string {
+	action := sanitizeApprovalText(strings.TrimSpace(in.Action))
+	if action == "" {
+		action = "unknown"
+	}
+	switch action {
+	case "goto":
+		if u, err := url.Parse(strings.TrimSpace(in.URL)); err == nil && u.Scheme != "" && u.Host != "" {
+			u.User = nil
+			u.RawQuery = ""
+			u.ForceQuery = false
+			u.Fragment = ""
+			u.RawFragment = ""
+			return "goto " + sanitizeApprovalText(u.String())
+		}
+		return "goto"
+	case "click":
+		if sel := sanitizeApprovalText(strings.TrimSpace(in.Selector)); sel != "" {
+			return "click " + sel
+		}
+		return "click"
+	case "fill":
+		if sel := sanitizeApprovalText(strings.TrimSpace(in.Selector)); sel != "" {
+			return "fill " + sel + " (redacted)"
+		}
+		return "fill (redacted)"
+	case "press":
+		if key := sanitizeApprovalText(strings.TrimSpace(in.Key)); key != "" {
+			return "press " + key
+		}
+		return "press"
+	default:
+		return action
+	}
+}
+
+func (e *Executor) execText(ctx context.Context, name string, args map[string]any) (string, error) {
 	switch name {
 	case "run_command":
 		var in struct {

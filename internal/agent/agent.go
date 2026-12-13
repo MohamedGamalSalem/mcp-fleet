@@ -72,6 +72,17 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	var browser *Browser
+	if len(cfg.BrowserOrigins) > 0 {
+		browser, err = NewBrowser(cfg.BrowserOrigins)
+		if err != nil {
+			return nil, err
+		}
+	}
+	computer := NewComputer(cfg.ComputerUse)
+	if cfg.DockerSandbox && cfg.ComputerUse {
+		log.Warn("computer_use drives the host desktop outside docker_sandbox")
+	}
 	jobs := NewJobs()
 	jobs.Docker = dock
 	if cfg.KeepAwakeEnabled() {
@@ -88,6 +99,8 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 			Sessions:        NewSessions(),
 			Awake:           jobs.awake,
 			Docker:          dock,
+			Browser:         browser,
+			Computer:        computer,
 		},
 		ready: make(chan struct{}),
 	}
@@ -107,6 +120,9 @@ func (a *Agent) Ready() <-chan struct{} { return a.ready }
 // Run connects and reconnects until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
 	defer func() {
+		if a.exec.Browser != nil {
+			_ = a.exec.Browser.Close()
+		}
 		a.exec.Sessions.Shutdown(5 * time.Second)
 		a.exec.Jobs.Shutdown(10 * time.Second)
 	}()
@@ -177,6 +193,9 @@ func (a *Agent) session(ctx context.Context) error {
 	go func() {
 		select {
 		case <-ctx.Done():
+			if a.exec.Browser != nil {
+				_ = a.exec.Browser.Close()
+			}
 			a.exec.Sessions.Shutdown(5 * time.Second)
 			a.exec.Jobs.Shutdown(10 * time.Second)
 			sessCancel()
@@ -287,11 +306,12 @@ func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Messa
 		if err := protocol.Decode(msg.Payload, &call); err != nil {
 			return result(protocol.TypeToolResult, protocol.ToolResult{Error: err.Error()})
 		}
-		content, err := a.exec.Exec(ctx, call.Name, call.Arguments)
+		res, err := a.exec.ExecResult(ctx, call.Name, call.Arguments)
 		if err != nil {
 			return result(protocol.TypeToolResult, protocol.ToolResult{Error: err.Error()})
 		}
-		return result(protocol.TypeToolResult, protocol.ToolResult{OK: true, Content: content})
+		res.OK = true
+		return result(protocol.TypeToolResult, res)
 	case protocol.TypeSessionStart:
 		var spec protocol.SessionStart
 		if err := protocol.Decode(msg.Payload, &spec); err != nil {

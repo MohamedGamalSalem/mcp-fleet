@@ -27,6 +27,12 @@ type Config struct {
 	DockerNetwork string `json:"docker_network,omitempty"`
 	// KeepAwake nil means on. Set false to let the machine sleep during jobs.
 	KeepAwake *bool `json:"keep_awake,omitempty"`
+	// BrowserOrigins is the allow-list of http/https origins for the browser tool.
+	// Empty disables the browser tool. Separate from allowed_roots.
+	BrowserOrigins []string `json:"browser_origins,omitempty"`
+	// ComputerUse enables desktop screenshots and input events on macOS and Windows.
+	// Off by default.
+	ComputerUse bool `json:"computer_use,omitempty"`
 	// StatusPath is where the process writes connection status for the tray.
 	// It is not stored in the config file.
 	StatusPath string `json:"-"`

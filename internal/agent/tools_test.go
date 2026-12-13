@@ -233,3 +233,135 @@ func TestSearchRGIgnoresRipgrepConfig(t *testing.T) {
 		t.Fatalf("unexpected output: %q", out)
 	}
 }
+
+type recordingRejector struct {
+	reqs []Request
+}
+
+func (r *recordingRejector) Approve(_ context.Context, req Request) error {
+	r.reqs = append(r.reqs, req)
+	return errors.New("denied by test")
+}
+
+func TestBrowserAndComputerDisabledByDefault(t *testing.T) {
+	e := testExec(t, t.TempDir())
+	ctx := context.Background()
+
+	cases := []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"browser", map[string]any{"action": "snapshot"}, "browser tool is disabled"},
+		{"computer_screenshot", map[string]any{}, "computer use is disabled"},
+		{"computer_action", map[string]any{"action": "click", "x": 10, "y": 20}, "computer use is disabled"},
+	}
+	for _, tc := range cases {
+		_, err := e.ExecResult(ctx, tc.tool, tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: err = %v, want %q", tc.tool, err, tc.want)
+		}
+	}
+}
+
+func TestBrowserAndComputerApprovalGating(t *testing.T) {
+	ctx := context.Background()
+	e := testExec(t, t.TempDir())
+	b := newMockBrowser(t, []string{"http://127.0.0.1:3000"}, nil)
+	defer b.Close()
+	e.Browser = b
+	e.Computer = &Computer{
+		captureFn: func(context.Context, ComputerScreenshotRequest) (screenCapture, error) {
+			return screenCapture{Data: []byte{0xFF, 0xD8, 0xFF, 0xD9}, MIME: "image/jpeg", Width: 10, Height: 10}, nil
+		},
+		actionFn: func(context.Context, ComputerActionRequest) error { return nil },
+	}
+	rec := &recordingRejector{}
+	e.RequireApproval = true
+	e.Approver = rec
+
+	blocked := []struct {
+		tool   string
+		args   map[string]any
+		secret string
+	}{
+		{"computer_screenshot", map[string]any{"display": 0}, ""},
+		{"computer_action", map[string]any{"action": "type", "text": "desktop-secret-pw"}, "desktop-secret-pw"},
+		{"browser", map[string]any{"action": "goto", "url": "http://127.0.0.1:3000/app?token=query-secret#frag"}, "query-secret"},
+		{"browser", map[string]any{"action": "click", "selector": "#submit"}, ""},
+		{"browser", map[string]any{"action": "fill", "selector": "#pw", "text": "browser-secret-pw"}, "browser-secret-pw"},
+		{"browser", map[string]any{"action": "press", "key": "Enter"}, ""},
+		{"browser", map[string]any{"action": "back"}, ""},
+		{"browser", map[string]any{"action": "reload"}, ""},
+	}
+	for _, tc := range blocked {
+		before := len(rec.reqs)
+		_, err := e.ExecResult(ctx, tc.tool, tc.args)
+		if err == nil || !strings.Contains(err.Error(), "denied by test") {
+			t.Fatalf("%s %v: err = %v, want approval denial", tc.tool, tc.args, err)
+		}
+		if len(rec.reqs) != before+1 {
+			t.Fatalf("%s %v: approver not invoked", tc.tool, tc.args)
+		}
+		detail := rec.reqs[len(rec.reqs)-1].Detail
+		if tc.secret != "" && strings.Contains(detail, tc.secret) {
+			t.Fatalf("%s approval detail leaked secret %q: %q", tc.tool, tc.secret, detail)
+		}
+		if tc.tool == "browser" && tc.args["action"] == "goto" {
+			if strings.Contains(detail, "frag") {
+				t.Fatalf("browser goto detail leaked fragment: %q", detail)
+			}
+			if !strings.Contains(detail, "http://127.0.0.1:3000/app") {
+				t.Fatalf("browser goto detail missing sanitized URL: %q", detail)
+			}
+		}
+	}
+
+	// Invalid/disallowed requests must fail validation BEFORE prompting the approver.
+	invalidBefore := len(rec.reqs)
+	for _, tc := range []struct {
+		tool string
+		args map[string]any
+	}{
+		{"browser", map[string]any{"action": "goto", "url": "https://evil.example/"}},
+		{"browser", map[string]any{"action": "goto", "url": "http://user:pass@127.0.0.1:3000/app"}},
+		{"browser", map[string]any{"action": "eval"}},
+		{"computer_screenshot", map[string]any{"display": -1}},
+		{"computer_action", map[string]any{"action": "bogus"}},
+	} {
+		if _, err := e.ExecResult(ctx, tc.tool, tc.args); err == nil {
+			t.Fatalf("%s %v: expected validation error", tc.tool, tc.args)
+		}
+	}
+	if len(rec.reqs) != invalidBefore {
+		t.Fatalf("invalid requests triggered approver %d times", len(rec.reqs)-invalidBefore)
+	}
+	if d := browserApprovalDetail(BrowserRequest{Action: "goto", URL: "http://user:pass@127.0.0.1:3000/app?k=v#f"}); strings.Contains(d, "user") || strings.Contains(d, "pass") || strings.Contains(d, "k=v") || strings.Contains(d, "#f") {
+		t.Fatalf("browserApprovalDetail leaked URL parts: %q", d)
+	}
+
+	// Read-only browser actions must bypass approval and preserve image bytes.
+	before := len(rec.reqs)
+	snap, err := e.ExecResult(ctx, "browser", map[string]any{"action": "snapshot"})
+	if err != nil || !snap.OK || !strings.Contains(snap.Content, "Hello") {
+		t.Fatalf("browser snapshot = (%+v, %v)", snap, err)
+	}
+	shot, err := e.ExecResult(ctx, "browser", map[string]any{"action": "screenshot"})
+	if err != nil || !shot.OK || shot.ImageMIME != "image/jpeg" || len(shot.Image) == 0 {
+		t.Fatalf("browser screenshot = (%+v, %v)", shot, err)
+	}
+	closed, err := e.ExecResult(ctx, "browser", map[string]any{"action": "close"})
+	if err != nil || !closed.OK || closed.Content != "browser closed" {
+		t.Fatalf("browser close = (%+v, %v)", closed, err)
+	}
+	if len(rec.reqs) != before {
+		t.Fatalf("read-only browser actions triggered %d approval prompts", len(rec.reqs)-before)
+	}
+
+	// Computer screenshot returns image bytes when approval is off.
+	e.RequireApproval = false
+	compShot, err := e.ExecResult(ctx, "computer_screenshot", map[string]any{"display": 0})
+	if err != nil || !compShot.OK || compShot.ImageMIME != "image/jpeg" || len(compShot.Image) != 4 {
+		t.Fatalf("computer_screenshot = (%+v, %v)", compShot, err)
+	}
+}

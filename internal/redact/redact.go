@@ -4,6 +4,7 @@ package redact
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode/utf8"
@@ -33,6 +34,7 @@ var sensitiveKey = map[string]bool{
 	"code":          true,
 	"approval":      true,
 	"data":          true,
+	"text":          true,
 }
 
 var secretRE = regexp.MustCompile(`(?i)(?:bearer\s+\S+|flt_[A-Za-z0-9_-]{8,}|fmc_[A-Za-z0-9_-]{8,}|frt_[A-Za-z0-9_-]{8,}|fcs_[A-Za-z0-9_-]{8,}|(?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*\S+|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----)`)
@@ -67,9 +69,16 @@ func walk(v any) any {
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, val := range t {
-			if sensitiveKey[strings.ToLower(k)] {
+			low := strings.ToLower(k)
+			if sensitiveKey[low] {
 				out[k] = "[redacted]"
 				continue
+			}
+			if low == "url" {
+				if s, ok := val.(string); ok {
+					out[k] = clip(Text(redactURL(s)), maxValue)
+					continue
+				}
 			}
 			out[k] = walk(val)
 		}
@@ -85,6 +94,24 @@ func walk(v any) any {
 	default:
 		return v
 	}
+}
+
+func redactURL(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Opaque != "" || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "[redacted]"
+	}
+	u.User = nil
+	if u.RawQuery != "" {
+		u.RawQuery = "[redacted]"
+	}
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
 }
 
 func clip(s string, n int) string {

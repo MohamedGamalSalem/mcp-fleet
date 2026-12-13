@@ -13,6 +13,10 @@ const (
 	// MaxWrite is the largest write_file body accepted in one call.
 	MaxWrite = 1 << 20
 
+	// MaxImage is the largest raw image payload a tool result may carry.
+	// Base64 expands this to ~2 MiB, leaving headroom under the 4 MiB WebSocket frame limit.
+	MaxImage = 1536 << 10
+
 	// MaxTransfer is the largest machine-to-machine copy in v0.1.
 	// Bytes are streamed one chunk at a time and are not stored on the relay.
 	MaxTransfer = 64 << 20

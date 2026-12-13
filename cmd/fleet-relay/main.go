@@ -231,7 +231,7 @@ func tokenCmd(args []string) error {
 		ttl := fs.Duration("ttl", 0, "optional lifetime; 0 means no expiry")
 		dbPath := fs.String("db", defaultDB(), "sqlite database path")
 		var grants []string
-		fs.Func("grant", "machine=read,write,shell,git,transfer (repeatable; omit for every capability)", func(v string) error {
+		fs.Func("grant", "machine=read,write,shell,git,transfer,browser,computer (repeatable; omit for every capability)", func(v string) error {
 			grants = append(grants, v)
 			return nil
 		})

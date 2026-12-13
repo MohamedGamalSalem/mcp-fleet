@@ -59,8 +59,8 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --name NAME --root DIR [--code CODE] [--root DIR] [--config PATH] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
-  fleet-agent run [--config PATH] [--approval] [--no-keep-awake]
+  fleet-agent enroll --relay URL --name NAME --root DIR [--code CODE] [--root DIR] [--config PATH] [--browser-origin ORIGIN] [--computer-use] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
+  fleet-agent run [--config PATH] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]
   fleet-agent service install|uninstall|start|stop|restart|status [--config PATH]
   fleet-agent print-service systemd|launchd|task [--config PATH]
 
@@ -108,15 +108,25 @@ func enroll(args []string) error {
 	dockerImage := fs.String("docker-image", "", "container image (default alpine:3.22)")
 	dockerNetwork := fs.String("docker-network", "", "docker network (default none)")
 	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
+	var browserOrigins stringList
+	fs.Var(&browserOrigins, "browser-origin", "allowed http/https origin for the browser tool (repeatable)")
+	computerUse := fs.Bool("computer-use", false, "enable desktop screenshots and input events")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	if *relay == "" || *name == "" || len(roots) == 0 {
 		return fmt.Errorf("--relay, --name, and at least one --root are required")
 	}
 	if (*tlsCert == "") != (*tlsKey == "") {
 		return fmt.Errorf("--tls-cert and --tls-key must be set together")
+	}
+	parsedOrigins, err := agent.ParseBrowserOrigins([]string(browserOrigins))
+	if err != nil {
+		return err
 	}
 	path, err := configPath(*config)
 	if err != nil {
@@ -161,6 +171,8 @@ func enroll(args []string) error {
 		DockerSandbox:   *dockerSandbox,
 		DockerImage:     *dockerImage,
 		DockerNetwork:   *dockerNetwork,
+		BrowserOrigins:  parsedOrigins,
+		ComputerUse:     *computerUse,
 	}
 	if *noKeep {
 		off := false
@@ -178,9 +190,15 @@ func run(args []string) error {
 	config := fs.String("config", "", "config path")
 	approval := fs.Bool("approval", false, "require approval even if the config says otherwise")
 	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
+	var browserOrigins stringList
+	fs.Var(&browserOrigins, "browser-origin", "allowed http/https origin for the browser tool (repeatable)")
+	computerUse := fs.Bool("computer-use", false, "enable desktop screenshots and input events even if the config says otherwise")
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(flagsFirst(args)); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	path, err := configPath(*config)
 	if err != nil {
@@ -197,6 +215,16 @@ func run(args []string) error {
 	if *noKeep {
 		off := false
 		cfg.KeepAwake = &off
+	}
+	if len(browserOrigins) > 0 {
+		parsedOrigins, err := agent.ParseBrowserOrigins([]string(browserOrigins))
+		if err != nil {
+			return err
+		}
+		cfg.BrowserOrigins = parsedOrigins
+	}
+	if *computerUse {
+		cfg.ComputerUse = true
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	ag, err := agent.New(cfg, log)
@@ -221,6 +249,12 @@ func run(args []string) error {
 		}
 		log.Info("docker sandbox", "image", image, "network", network)
 	}
+	if len(cfg.BrowserOrigins) > 0 {
+		log.Info("browser tool enabled", "origins", cfg.BrowserOrigins)
+	}
+	if cfg.ComputerUse {
+		log.Info("computer use enabled")
+	}
 	return ag.Run(ctx)
 }
 
@@ -239,6 +273,9 @@ func serviceCmd(args []string) error {
 	fs.SetOutput(os.Stderr)
 	if err := fs.Parse(flagsFirst(args[1:])); err != nil {
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
 	}
 	kind, err := serviceKind()
 	if err != nil {
@@ -341,7 +378,7 @@ func flagsFirst(args []string) []string {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
-			rest = append(rest, args[i+1:]...)
+			rest = append(rest, args[i:]...)
 			break
 		}
 		if strings.HasPrefix(a, "-") && len(a) > 1 {
@@ -360,7 +397,7 @@ func flagsFirst(args []string) []string {
 
 func takesValue(name string) bool {
 	switch name {
-	case "config", "relay", "code", "name", "root", "db", "listen", "ttl":
+	case "config", "relay", "code", "name", "root", "db", "listen", "ttl", "browser-origin":
 		return true
 	default:
 		return false

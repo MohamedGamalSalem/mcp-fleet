@@ -21,9 +21,9 @@ mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent
 - `fleet-relay audit list --db ./data/fleet.db` (redacted tool-call log)
 - `fleet-relay catalog list` and `fleet-relay catalog hide --name TOOL` / `catalog alias --name TOOL --as ALIAS` (restart serve to apply; clients call `search_tools`)
 - `fleet-relay enroll create --name MACHINE`
-- `fleet-agent enroll --relay URL --name NAME --root DIR` (`--code` uses a pre-shared enrollment code; without it, approve the printed code with `fleet-relay devices approve`; `--docker-sandbox` and `--tls-cert`/`--tls-key` still apply)
+- `fleet-agent enroll --relay URL --name NAME --root DIR` (`--code` uses a pre-shared enrollment code; without it, approve the printed code with `fleet-relay devices approve`; `--browser-origin`, `--computer-use`, `--docker-sandbox`, and `--tls-cert`/`--tls-key` still apply)
 - `curl -fsSL https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/main/scripts/install.sh | sh` (checks `checksums.txt` before install)
-- `fleet-agent run` (`--no-keep-awake` leaves sleep enabled)
+- `fleet-agent run` (`--no-keep-awake` leaves sleep enabled; `--browser-origin` and `--computer-use` enable browser and desktop tools)
 - `fleet-agent service install|uninstall|start|stop|restart|status` (systemd user unit, launchd agent, or Windows logon task)
 - `fleet-tray status --config PATH` (menu bar needs `CGO_ENABLED=1 go build -tags tray`; Linux also needs GTK and libayatana-appindicator)
 - `go test ./...`

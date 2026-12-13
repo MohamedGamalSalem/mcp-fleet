@@ -520,7 +520,9 @@ type consentData struct {
 	Error      string
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
+var consentTmpl = template.Must(template.New("consent").Funcs(template.FuncMap{
+	"defaultChecked": fleetoauth.DefaultCheckedCap,
+}).Parse(`<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -548,7 +550,7 @@ code { font-family: ui-monospace, monospace; }
 <legend>{{.}}</legend>
 {{$m := .}}
 {{range $.Caps}}
-<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}" checked> {{.}}</label>
+<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if defaultChecked .}} checked{{end}}> {{.}}</label>
 {{end}}
 </fieldset>
 {{end}}

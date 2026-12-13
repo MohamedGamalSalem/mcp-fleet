@@ -91,12 +91,14 @@ type ToolCall struct {
 	Arguments map[string]any `json:"arguments"`
 }
 
-// ToolResult is the agent reply. Content is dropped by the relay after the
-// MCP response is written.
+// ToolResult is the agent reply. Content and Image are dropped by the relay
+// after the MCP response is written.
 type ToolResult struct {
-	OK      bool   `json:"ok"`
-	Content string `json:"content,omitempty"`
-	Error   string `json:"error,omitempty"`
+	OK        bool   `json:"ok"`
+	Content   string `json:"content,omitempty"`
+	Image     []byte `json:"image,omitempty"`
+	ImageMIME string `json:"image_mime,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // JobStart starts a command that survives MCP client disconnects.

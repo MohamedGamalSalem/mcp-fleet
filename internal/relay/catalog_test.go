@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -80,3 +81,18 @@ func TestListedToolsMatchCatalog(t *testing.T) {
 type roundTripperFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestJSONType(t *testing.T) {
+	if got := jsonType(reflect.TypeOf(float64(0))); got != "number" {
+		t.Fatalf("float64 -> %q, want number", got)
+	}
+	if got := jsonType(reflect.TypeOf(float32(0))); got != "number" {
+		t.Fatalf("float32 -> %q, want number", got)
+	}
+	if got := jsonType(reflect.TypeOf([]string{})); got != "array" {
+		t.Fatalf("[]string -> %q, want array", got)
+	}
+	if got := jsonType(reflect.TypeOf([2]int{})); got != "array" {
+		t.Fatalf("[2]int -> %q, want array", got)
+	}
+}

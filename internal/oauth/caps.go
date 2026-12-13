@@ -13,13 +13,25 @@ const (
 	CapShell    = "shell"
 	CapGit      = "git"
 	CapTransfer = "transfer"
+	CapBrowser  = "browser"
+	CapComputer = "computer"
 )
 
 // KnownCaps is the grant set shown on the approval page and accepted by the CLI.
-var KnownCaps = []string{CapRead, CapWrite, CapShell, CapGit, CapTransfer}
+var KnownCaps = []string{CapRead, CapWrite, CapShell, CapGit, CapTransfer, CapBrowser, CapComputer}
 
 // KnownCap reports whether name is a capability.
 func KnownCap(name string) bool {
+	switch name {
+	case CapRead, CapWrite, CapShell, CapGit, CapTransfer, CapBrowser, CapComputer:
+		return true
+	default:
+		return false
+	}
+}
+
+// DefaultCheckedCap reports whether name starts checked on the approval page.
+func DefaultCheckedCap(name string) bool {
 	switch name {
 	case CapRead, CapWrite, CapShell, CapGit, CapTransfer:
 		return true
