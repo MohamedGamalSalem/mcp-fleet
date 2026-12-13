@@ -301,6 +301,7 @@ func (b *logBuf) add(stream, text string) {
 	b.bytes += len(text)
 	for len(b.lines) > 1 && (len(b.lines) > 2000 || b.bytes > limits.MaxToolOutput) {
 		b.bytes -= len(b.lines[0].Text)
+		b.lines[0] = protocol.LogLine{}
 		b.lines = b.lines[1:]
 	}
 }
@@ -344,17 +345,23 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.partial = append(w.partial, p...)
+	start := 0
 	for {
-		i := bytes.IndexByte(w.partial, '\n')
+		i := bytes.IndexByte(w.partial[start:], '\n')
 		if i < 0 {
 			break
 		}
-		w.buf.add(w.stream, trimCR(w.partial[:i]))
-		w.partial = append([]byte(nil), w.partial[i+1:]...)
+		w.buf.add(w.stream, trimCR(w.partial[start:start+i]))
+		start += i + 1
 	}
-	if len(w.partial) > 1<<20 {
+	if start > 0 {
+		n := copy(w.partial, w.partial[start:])
+		w.partial = w.partial[:n]
+	}
+	for len(w.partial) > 1<<20 {
 		w.buf.add(w.stream, string(w.partial[:1<<20]))
-		w.partial = append([]byte(nil), w.partial[1<<20:]...)
+		n := copy(w.partial, w.partial[1<<20:])
+		w.partial = w.partial[:n]
 	}
 	return len(p), nil
 }

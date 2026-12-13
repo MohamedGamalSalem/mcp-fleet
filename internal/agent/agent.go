@@ -106,6 +106,10 @@ func (a *Agent) Ready() <-chan struct{} { return a.ready }
 
 // Run connects and reconnects until ctx is cancelled.
 func (a *Agent) Run(ctx context.Context) error {
+	defer func() {
+		a.exec.Sessions.Shutdown(5 * time.Second)
+		a.exec.Jobs.Shutdown(10 * time.Second)
+	}()
 	backoff := time.Second
 	for {
 		if ctx.Err() != nil {
@@ -149,6 +153,7 @@ func (a *Agent) session(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	defer a.exec.AbortTransfers()
 	defer sess.Close()
 	a.mu.Lock()
 	a.sess = sess
@@ -205,7 +210,16 @@ func (a *Agent) session(ctx context.Context) error {
 	a.readyOnce.Do(func() { close(a.ready) })
 	a.writeStatus(true)
 	for _, ev := range a.exec.Jobs.Snapshot() {
+		if ev.Status == "running" {
+			continue
+		}
 		a.sendJob(ctx, ev)
+	}
+	for _, ev := range a.exec.Sessions.Snapshot() {
+		if ev.Status == "running" {
+			continue
+		}
+		a.sendSession(ctx, ev)
 	}
 	go a.heartbeat(ctx, sess)
 	return <-serveErr
@@ -221,6 +235,7 @@ func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
 		case <-sess.Done():
 			return
 		case <-t.C:
+			a.exec.reapStaleTransfers()
 			nctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			_ = sess.Notify(nctx, protocol.TypeHeartbeat, protocol.Heartbeat{Unix: time.Now().Unix()})
 			cancel()
@@ -231,6 +246,10 @@ func (a *Agent) heartbeat(ctx context.Context, sess *peer.Session) {
 func (a *Agent) emitSession(ev protocol.SessionEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	a.sendSession(ctx, ev)
+}
+
+func (a *Agent) sendSession(ctx context.Context, ev protocol.SessionEvent) {
 	a.mu.Lock()
 	sess := a.sess
 	a.mu.Unlock()

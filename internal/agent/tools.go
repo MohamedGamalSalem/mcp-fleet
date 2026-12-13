@@ -364,40 +364,121 @@ func (e *Executor) search(ctx context.Context, path, pattern, glob string) (stri
 		return "", err
 	}
 	if _, err := exec.LookPath("rg"); err == nil {
-		return searchRG(ctx, resolved, pattern, glob)
+		return searchRG(ctx, e.Policy, resolved, pattern, glob)
 	}
 	return searchWalk(ctx, e.Policy, resolved, pattern, glob)
 }
 
-func searchRG(ctx context.Context, root, pattern, glob string) (string, error) {
+func searchRG(ctx context.Context, policy sandbox.Policy, root, pattern, glob string) (string, error) {
 	args := []string{
+		"--no-config",
 		"--line-number",
 		"--no-heading",
+		"--with-filename",
 		"--color", "never",
 		"--max-count", "50",
 		"--max-filesize", "1M",
+		"-0",
 	}
 	if glob != "" {
-		args = append(args, "--glob", glob)
+		args = append(args, "--glob="+glob)
+	}
+	// Denylist globs come after the caller's glob so they cannot be overridden.
+	for _, pat := range policy.Denylist {
+		if pat == "" {
+			continue
+		}
+		args = append(args, "--glob=!"+pat, "--glob=!**/"+pat+"/**")
 	}
 	args = append(args, "--", pattern, root)
-	cmd := exec.CommandContext(ctx, "rg", args...)
-	out, err := cmd.CombinedOutput()
-	text := limits.Truncate(string(out), limits.MaxToolOutput)
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(rctx, "rg", args...)
+	stderr := &limitBuffer{limit: 8 << 10}
+	cmd.Stderr = stderr
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && ee.ExitCode() == 1 {
-			return "(no matches)", nil
-		}
-		if text == "" {
-			return "", err
-		}
-		return "", fmt.Errorf("%w\n%s", err, text)
+		return "", err
 	}
-	if strings.TrimSpace(text) == "" {
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	rd := bufio.NewReaderSize(stdout, 64*1024)
+	var b strings.Builder
+	allowed := map[string]bool{}
+	truncated := false
+	for {
+		line, rerr := rd.ReadBytes('\n')
+		if len(line) > 0 {
+			line = bytes.TrimSuffix(line, []byte{'\n'})
+			if nul := bytes.IndexByte(line, 0); nul > 0 {
+				filePath := string(line[:nul])
+				if filepath.IsAbs(filePath) {
+					ok, seen := allowed[filePath]
+					if !seen {
+						_, perr := policy.Resolve(filePath)
+						ok = perr == nil
+						allowed[filePath] = ok
+					}
+					if ok {
+						b.WriteString(filePath)
+						b.WriteByte(':')
+						b.Write(line[nul+1:])
+						b.WriteByte('\n')
+						if b.Len() > limits.MaxToolOutput {
+							truncated = true
+							cancel()
+							break
+						}
+					}
+				}
+			}
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	waitErr := cmd.Wait()
+	if truncated && ctx.Err() == nil {
+		return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+	}
+	if waitErr != nil {
+		var ee *exec.ExitError
+		if errors.As(waitErr, &ee) {
+			if ee.ExitCode() == 1 {
+				return "(no matches)", nil
+			}
+			if ee.ExitCode() == 2 && b.Len() > 0 {
+				return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+			}
+		}
+		errText := limits.Truncate(strings.TrimSpace(stderr.buf.String()), limits.MaxToolOutput)
+		if errText == "" {
+			return "", waitErr
+		}
+		return "", fmt.Errorf("%w\n%s", waitErr, errText)
+	}
+	if b.Len() == 0 {
 		return "(no matches)", nil
 	}
-	return text, nil
+	return limits.Truncate(b.String(), limits.MaxToolOutput), nil
+}
+
+type limitBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (l *limitBuffer) Write(p []byte) (int, error) {
+	rem := l.limit - l.buf.Len()
+	if rem > 0 {
+		if len(p) <= rem {
+			l.buf.Write(p)
+		} else {
+			l.buf.Write(p[:rem])
+		}
+	}
+	return len(p), nil
 }
 
 func searchWalk(ctx context.Context, policy sandbox.Policy, root, pattern, glob string) (string, error) {

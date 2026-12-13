@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -136,4 +137,45 @@ func logText(logs protocol.JobLogs) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func TestLineWriterMultiLineAndPartial(t *testing.T) {
+	buf := &logBuf{}
+	w := &lineWriter{stream: "stdout", buf: buf}
+	if _, err := w.Write([]byte("alpha\r\nbeta\ngam")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("ma\ndelta")); err != nil {
+		t.Fatal(err)
+	}
+	w.Flush()
+
+	lines, next := buf.since(0, 50)
+	want := []string{"alpha", "beta", "gamma", "delta"}
+	if len(lines) != len(want) || next != int64(len(want)) {
+		t.Fatalf("got %d lines (next=%d), want %d: %+v", len(lines), next, len(want), lines)
+	}
+	for i, text := range want {
+		if lines[i].Text != text || lines[i].Seq != int64(i) {
+			t.Fatalf("line %d = %+v, want seq=%d text=%q", i, lines[i], i, text)
+		}
+	}
+
+	// Oversized partial line without a newline flushes 1 MiB chunks immediately.
+	bigBuf := &logBuf{}
+	bw := &lineWriter{stream: "stdout", buf: bigBuf}
+	chunk := bytes.Repeat([]byte("x"), (1<<20)+10)
+	if _, err := bw.Write(chunk); err != nil {
+		t.Fatal(err)
+	}
+	lines, _ = bigBuf.since(0, 50)
+	if len(lines) != 1 || len(lines[0].Text) != 1<<20 {
+		t.Fatalf("expected one 1MiB flushed chunk, got %d lines", len(lines))
+	}
+	bw.Flush()
+	lines, _ = bigBuf.since(0, 50)
+	if len(lines) != 1 || lines[0].Text != "xxxxxxxxxx" {
+		// MaxToolOutput is 256KiB, so the 1MiB line is evicted when the 10-byte tail is added.
+		t.Fatalf("expected 10-byte tail after flush, got %+v", lines)
+	}
 }

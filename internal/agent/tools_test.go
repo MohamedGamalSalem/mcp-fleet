@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -137,5 +138,98 @@ func TestRunCommand(t *testing.T) {
 		"cwd":     filepath.Join(root, ".."),
 	}); err == nil {
 		t.Fatal("command cwd escaped the root")
+	}
+}
+
+func TestSearchDenylist(t *testing.T) {
+	root := t.TempDir()
+	files := map[string]string{
+		"id_rsa":         "SECRET_MARKER\n",
+		"server.key":     "SECRET_MARKER\n",
+		"cert.pem":       "SECRET_MARKER\n",
+		"app.keystore":   "SECRET_MARKER\n",
+		"sub/nested.key": "SECRET_MARKER\n",
+		"notes.txt":      "SECRET_MARKER\n",
+	}
+	for rel, body := range files {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	pol := sandbox.Policy{Roots: []string{root}, Denylist: []string{"*.keystore"}}.WithDefaults()
+	ctx := context.Background()
+
+	assertFiltered := func(t *testing.T, label, out string) {
+		t.Helper()
+		if !strings.Contains(out, "notes.txt:1:SECRET_MARKER") {
+			t.Fatalf("%s missed allowed file: %q", label, out)
+		}
+		for _, denied := range []string{"id_rsa", "server.key", "cert.pem", "app.keystore", "nested.key"} {
+			if strings.Contains(out, denied) {
+				t.Fatalf("%s leaked denied file %s: %q", label, denied, out)
+			}
+		}
+	}
+
+	walkOut, err := searchWalk(ctx, pol, root, "SECRET_MARKER", "")
+	if err != nil {
+		t.Fatalf("searchWalk: %v", err)
+	}
+	assertFiltered(t, "searchWalk", walkOut)
+
+	if _, err := exec.LookPath("rg"); err == nil {
+		rgOut, err := searchRG(ctx, pol, root, "SECRET_MARKER", "")
+		if err != nil {
+			t.Fatalf("searchRG: %v", err)
+		}
+		assertFiltered(t, "searchRG", rgOut)
+
+		// Caller glob matching a denied extension must not bypass the denylist.
+		keyOnly, err := searchRG(ctx, pol, root, "SECRET_MARKER", "*.key")
+		if err != nil {
+			t.Fatalf("searchRG *.key: %v", err)
+		}
+		if keyOnly != "(no matches)" {
+			t.Fatalf("searchRG *.key leaked: %q", keyOnly)
+		}
+	}
+
+	e := &Executor{Policy: pol, Jobs: NewJobs()}
+	execOut, err := e.Exec(ctx, "search_files", map[string]any{
+		"path":    root,
+		"pattern": "SECRET_MARKER",
+	})
+	if err != nil {
+		t.Fatalf("search_files: %v", err)
+	}
+	assertFiltered(t, "search_files", execOut)
+}
+
+func TestSearchRGIgnoresRipgrepConfig(t *testing.T) {
+	if _, err := exec.LookPath("rg"); err != nil {
+		t.Skip("rg not installed")
+	}
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "note.txt"), []byte("CFG_MARKER\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(t.TempDir(), "ripgreprc")
+	if err := os.WriteFile(cfgPath, []byte("--no-filename\n--json\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RIPGREP_CONFIG_PATH", cfgPath)
+
+	pol := sandbox.Policy{Roots: []string{root}}.WithDefaults()
+	out, err := searchRG(context.Background(), pol, root, "CFG_MARKER", "")
+	if err != nil {
+		t.Fatalf("searchRG with RIPGREP_CONFIG_PATH: %v", err)
+	}
+	if !strings.Contains(out, "note.txt:1:CFG_MARKER") {
+		t.Fatalf("unexpected output: %q", out)
 	}
 }

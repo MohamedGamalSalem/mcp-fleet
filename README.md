@@ -302,7 +302,7 @@ With `require_approval` or `--approval`, `run_command`, `write_file`, `edit_file
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, a tray app, and the items queued after OAuth.
+[ROADMAP.md](ROADMAP.md): Playwright, macOS and Windows computer use, P2P transfer, fan-out, proxying other MCP servers, and the items queued after OAuth.
 
 ## Contributing
 
