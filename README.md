@@ -5,7 +5,7 @@
 
 Connect Codex or another MCP client to your computers through one relay. You choose the machines and actions each client can use. File tools stay within each agent's configured roots, while shell tools have the OS account's broader reach.
 
-[Quickstart](#quickstart) · [Changes since v0.4.0](#changes-since-v040) · [Private setup](#private-multi-machine-setup) · [Security](#security) · [CLI reference](#cli-reference) · [MCP tools](#mcp-tools) · [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) · [MIT License](LICENSE) · [Go 1.25](go.mod)
+[Download v0.5.0](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0) · [Quickstart](#quickstart) · [Changes since v0.4.0](#changes-since-v040) · [Private setup](#private-multi-machine-setup) · [Security](#security) · [CLI reference](#cli-reference) · [MCP tools](#mcp-tools) · [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) · [MIT License](LICENSE) · [Go 1.25](go.mod)
 
 ![Fleet dashboard showing laptop, relay-host, and workstation online with a low-disk warning](assets/dashboard.png)
 
@@ -21,7 +21,7 @@ The relay routes each tool call to an approved machine. It stores machine record
 | --- | --- |
 | "Read the README and list the open TODOs." | `read_file` and `search_files` |
 | "Show the branch and uncommitted files." | `git_status` |
-| "Check memory, CPU, uptime, and free disk space." | `list_machines` on reporting source-build agents with `read` access |
+| "Check memory, CPU, uptime, and free disk space." | `list_machines` on reporting agents with `read` access |
 | "Run this long test and follow its output." | `start_job` and `job_logs` |
 | "Copy the report from `laptop` to `workstation`." | `transfer_file` with `transfer` on both machines |
 
@@ -29,7 +29,109 @@ The client can use only the machines and capabilities approved for its grant.
 
 ## Quickstart
 
+Download the [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0).
+
+| Platform | `amd64` archive | `arm64` archive |
+| --- | --- | --- |
+| macOS | `mcp-fleet_0.5.0_darwin_amd64.tar.gz` | `mcp-fleet_0.5.0_darwin_arm64.tar.gz` |
+| Linux | `mcp-fleet_0.5.0_linux_amd64.tar.gz` | `mcp-fleet_0.5.0_linux_arm64.tar.gz` |
+| Windows | `mcp-fleet_0.5.0_windows_amd64.zip` | `mcp-fleet_0.5.0_windows_arm64.zip` |
+
+Only the Linux `amd64` archive includes `fleet-tray`. All archives include `fleet-relay` and `fleet-agent`.
+
 This path uses one computer and loopback only. It creates a disposable workspace, pairs one agent through the dashboard, and gives Codex read access to that workspace. No administrator account or public listener is needed. Keep the agent config outside the workspace root.
+
+### Install a release
+
+Choose a release install or a source build. After you install or extract a release, skip [Build the source](#build-the-source) and continue at [1. Create the disposable workspace](#1-create-the-disposable-workspace).
+
+On macOS or Linux, run the version-pinned installer from a private temporary directory. The installer checks the archive against `checksums.txt`, then installs `fleet-relay` and `fleet-agent` into `$HOME/.local/bin` when `FLEET_PREFIX` is set as shown.
+
+```bash
+(
+  set -e
+  unset GITHUB_TOKEN FLEET_RELEASE_BASE
+  installer_dir=$(mktemp -d)
+  trap 'rm -rf "$installer_dir"' EXIT
+  curl -fsSL \
+    https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/v0.5.0/scripts/install.sh \
+    -o "$installer_dir/install.sh"
+  FLEET_VERSION=v0.5.0 FLEET_PREFIX="$HOME/.local/bin" sh "$installer_dir/install.sh"
+)
+export PATH="$HOME/.local/bin:$PATH"
+fleet-relay --version
+fleet-agent --version
+```
+
+Both version commands print `0.5.0`. Run `export PATH="$HOME/.local/bin:$PATH"` in each terminal that uses the installed binaries, or add `$HOME/.local/bin` to your shell profile so independent terminals find them.
+
+For a manual macOS or Linux download, set `download_dir` to a new empty directory and `archive` to the archive from the table for your platform. Run these commands once to download, verify, extract, and use the binaries. The subshell stops if verification fails, so extraction and `PATH` setup happen only after a successful check.
+
+```sh
+download_dir="$HOME/mcp-fleet-download"
+archive=mcp-fleet_0.5.0_linux_amd64.tar.gz
+base=https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0
+(
+  mkdir "$download_dir" || exit 1
+  cd "$download_dir" || exit 1
+  curl -fsSLO "$base/$archive" || exit 1
+  curl -fsSLO "$base/checksums.txt" || exit 1
+  entry=$(awk -v name="$archive" '$2 == name { print; exit }' checksums.txt) || exit 1
+  test -n "$entry" || exit 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s\n' "$entry" | sha256sum -c - || exit 1
+  else
+    printf '%s\n' "$entry" | shasum -a 256 -c - || exit 1
+  fi
+  tar -xzf "$archive"
+) &&
+export PATH="$download_dir:$PATH" &&
+fleet-relay --version &&
+fleet-agent --version
+```
+
+Both version commands print `0.5.0`. In each separate terminal, run `export PATH="$HOME/mcp-fleet-download:$PATH"` for the default directory, or add your chosen download directory to your shell profile.
+
+On Windows, set `$archive` to the `.zip` archive from the table for your platform. Run these PowerShell commands to download the archive and `checksums.txt`, verify the archive, extract it, and update `PATH`.
+
+```powershell
+$archive = "mcp-fleet_0.5.0_windows_amd64.zip"
+$base = "https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0"
+Invoke-WebRequest "$base/$archive" -OutFile $archive
+Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
+$entries = @(Get-Content .\checksums.txt | Where-Object {
+  $parts = $_ -split '\s+'
+  $parts.Count -eq 2 -and $parts[1] -ceq $archive
+})
+if ($entries.Count -ne 1) { throw "checksums.txt must contain one entry for $archive" }
+$expected = ($entries[0] -split '\s+')[0]
+$actual = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+if ($actual -ne $expected) { throw "checksum mismatch" }
+Expand-Archive -Path $archive -DestinationPath "$HOME\mcp-fleet"
+$env:PATH = "$HOME\mcp-fleet;$env:PATH"
+fleet-relay --version
+fleet-agent --version
+```
+
+Both version commands print `0.5.0`. Add `%USERPROFILE%\mcp-fleet` to your user `PATH` for independent terminals, or run the `$env:PATH` line in each terminal that uses the binaries.
+
+The numbered quickstart steps below use Bash syntax. On Windows, run those steps in Git Bash or another Bash-compatible shell.
+
+### Build the source
+
+Choose this section only if you did not install a release. Build the relay and agent from a source checkout. Go 1.25 or newer is required, and these two binaries do not need cgo.
+
+```bash
+cd /path/to/mcp-fleet
+mkdir -p "$HOME/mcp-fleet-demo/bin"
+CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-relay" ./cmd/fleet-relay
+CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-agent" ./cmd/fleet-agent
+export PATH="$HOME/mcp-fleet-demo/bin:$PATH"
+```
+
+On Windows, run the equivalent `go build` commands in PowerShell and add the output directory to `PATH`. Unstamped source builds from `fleet-relay` and `fleet-agent` print the fallback version `0.1.0`. Release builds of `fleet-relay` and `fleet-agent` set the version to `0.5.0`. Run `export PATH="$HOME/mcp-fleet-demo/bin:$PATH"` in each terminal that uses the source build, or add `$HOME/mcp-fleet-demo/bin` to your shell profile.
+
+After building from source, continue at [1. Create the disposable workspace](#1-create-the-disposable-workspace).
 
 You need three terminals. Keep each terminal in its role.
 
@@ -38,46 +140,6 @@ You need three terminals. Keep each terminal in its role.
 | 1 | Run `fleet-relay` |
 | 2 | Pair `fleet-agent`, then keep it running |
 | 3 | Use the dashboard, verify the machine, and run Codex |
-
-### Build the source
-
-`v0.5.0` is the target for this source snapshot. A source ZIP gives you the current source tree without requiring hosted release or raw-file access. Build it from the extracted source directory. Go 1.25 or newer is required, and these two binaries do not need cgo.
-
-```bash
-cd /path/to/extracted/mcp-fleet
-mkdir -p "$HOME/mcp-fleet-demo/bin"
-CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-relay" ./cmd/fleet-relay
-CGO_ENABLED=0 go build -o "$HOME/mcp-fleet-demo/bin/fleet-agent" ./cmd/fleet-agent
-export PATH="$HOME/mcp-fleet-demo/bin:$PATH"
-```
-
-On Windows, build from PowerShell with the same source tree and Go version, write the executables to a folder you control, and add that folder to `PATH`. Unstamped source builds from `fleet-relay` and `fleet-agent` both print the fallback version `0.1.0`. A release archive supplies the immutable tagged version.
-
-Use the source build until an immutable `v0.5.0` release is published. Historical tags alone provide no downloadable binaries.
-
-<details>
-<summary>Future download and install, after a v0.5.0 release</summary>
-
-The commands and links below become available only after release maintainers publish and verify a hosted `v0.5.0` release.
-
-The release pipeline produces Linux and macOS `.tar.gz` files and Windows `.zip` files for amd64 and arm64. The Linux amd64 archive also supports the cgo tray build. Check `checksums.txt` against the archive you choose.
-
-On macOS or Linux, download the installer from the immutable release tag and run it from outside the extracted source tree. The installer places both executables in `$HOME/.local/bin`.
-
-```bash
-cd "$HOME"
-mkdir -p "$HOME/.local/bin"
-curl -fsSL -o /tmp/mcp-fleet-install.sh \
-  https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/v0.5.0/scripts/install.sh
-env FLEET_VERSION=v0.5.0 FLEET_PREFIX="$HOME/.local/bin" sh /tmp/mcp-fleet-install.sh
-export PATH="$HOME/.local/bin:$PATH"
-fleet-relay --version
-fleet-agent --version
-```
-
-After publication of an immutable `v0.5.0` release, its release page will hold the archives, checksums, and download links. Do not substitute an installer from a moving branch or an unverified prerelease asset.
-
-</details>
 
 ### 1. Create the disposable workspace
 
@@ -234,7 +296,7 @@ Do not place owner credentials, the relay database, TLS private keys, or unrelat
 
 ## Changes since v0.4.0
 
-These additions are in the target `v0.5.0` source snapshot and not in the `v0.4.0` release.
+`v0.5.0` includes the following changes from `v0.4.0`.
 
 - Authenticated `/admin` views show system specifications, CPU, memory, disks, uptime, stale samples, and low-disk attention for connected reporting agents.
 - `/admin/clients` lists static client-token grants with machine and capability scope, status, expiry, and last use. It does not reveal the raw token.
@@ -284,7 +346,7 @@ Start the foreground agent again, or restart the installed user service. Then as
 Call list_machines and report laptop's health, RAM, uptime, and free disk space. Do not run shell commands.
 ```
 
-The missing `shell` grant is what restricts the client. The prompt alone is not a security boundary. A current source response can contain this shape.
+The missing `shell` grant is what restricts the client. The prompt alone is not a security boundary. A response can contain this shape.
 
 ```json
 {
@@ -547,7 +609,7 @@ One process reads one config file. A second agent on the same OS account needs a
 }
 ```
 
-`denylist` entries are extra `filepath.Match` patterns on each path component. Matching ignores case in the target `v0.5.0` source. The default denylist applies unless `disable_default_denylist` is true. It covers `.ssh`, `.gnupg`, `.aws`, `.env`, `.env.*`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `agent.json`, `agent.json.status`, `*.p12`, `*.pfx`, `*.jks`, `*.pem`, `*.key`, and `*.ppk`.
+`denylist` entries are extra `filepath.Match` patterns on each path component. Matching ignores case in `v0.5.0`. The default denylist applies unless `disable_default_denylist` is true. It covers `.ssh`, `.gnupg`, `.aws`, `.env`, `.env.*`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `agent.json`, `agent.json.status`, `*.p12`, `*.pfx`, `*.jks`, `*.pem`, `*.key`, and `*.ppk`.
 
 The `credential` field is a machine secret. Enrollment writes it in a mode `0600` file on Unix-like systems. Keep that protection after any manual edit and never commit the file.
 
@@ -569,7 +631,7 @@ By default on Linux it writes `~/.config/systemd/user/mcp-fleet-agent.service` a
 
 On macOS it writes `~/Library/LaunchAgents/com.mcp-fleet.agent.plist` and loads it with `launchctl bootstrap`. On Windows it creates the `mcp-fleet-agent` scheduled task because `fleet-agent` is not a Windows service binary.
 
-The install script writes to a writable prefix and falls back to `$HOME/.local/bin`. The service files live in per-user locations. Administrator access is not part of the normal setup.
+The installer writes to `FLEET_PREFIX` when it is set, otherwise to `/usr/local/bin` when that directory is writable, and otherwise to `$HOME/.local/bin`. The service files live in per-user locations. Administrator access is not part of the normal setup.
 
 ### Limits
 
@@ -597,7 +659,7 @@ The install script writes to a writable prefix and falls back to `$HOME/.local/b
 - Client tokens (`flt_`), refresh tokens (`frt_`), client secrets (`fcs_`), and machine credentials (`fmc_`) use 32 random bytes. The relay stores SHA-256 hashes. The SQLite file, WAL files, and agent config use mode `0600` on Unix-like systems.
 - OAuth access tokens are bound to the MCP resource URL. Static tokens have no audience and no expiry unless `--ttl` is set. An omitted static grant means every capability, so use `--grant` on every static token.
 - The OAuth approval page starts each current machine with `read`, `write`, `shell`, `git`, and `transfer` checked. Browser and computer start unchecked. The `*` row starts unchecked. Uncheck capabilities the client does not need, then recheck every machine before approval. Leave browser, computer, and `*` off unless they are deliberate.
-- The target `v0.5.0` build can expose system telemetry through `list_machines` with a `read` grant. The sample excludes file contents, paths, environment values, and command output. It can still reveal CPU, OS, memory, disk capacity, uptime, and current activity to every client with `read` on that machine.
+- The `v0.5.0` release can expose system telemetry through `list_machines` with a `read` grant. The sample excludes file contents, paths, environment values, and command output. It can still reveal CPU, OS, memory, disk capacity, uptime, and current activity to every client with `read` on that machine.
 - Pairing codes and approval codes are shown once, stored hashed, and expire. Generate a new code after expiry. A used code cannot be replayed.
 - `--allow` limits TCP source addresses. It does not account for `X-Forwarded-For`. When a reverse proxy terminates TLS, configure source restrictions at that proxy or terminate TLS directly on the relay.
 - `--client-ca` requires a client certificate on every TLS connection, including agents. Hosted browser clients may not support client certificates.
@@ -612,7 +674,7 @@ The install script writes to a writable prefix and falls back to `$HOME/.local/b
 
 | Symptom | Check |
 | --- | --- |
-| `fleet-relay` or `fleet-agent` is not found | Add the install directory to `PATH`, or open a new terminal. The source build uses `$HOME/mcp-fleet-demo/bin`. |
+| `fleet-relay` or `fleet-agent` is not found | Run `export PATH="$HOME/.local/bin:$PATH"` in that terminal and add the same directory to your shell profile for independent terminals. Source builds use `$HOME/mcp-fleet-demo/bin`. |
 | The pairing code expired | Run `fleet-agent enroll` again without `--code`, then approve the new code within 10 minutes. |
 | The dashboard shows the machine as offline | Confirm terminal 2 is still running `fleet-agent run --config "$HOME/mcp-fleet-demo/agent.json"`. Check the relay URL and TLS trust. |
 | Codex gets an authentication error | Create a new code with `fleet-relay oauth code`, then run `codex mcp login fleet`. Each approval code works once. |
@@ -620,11 +682,11 @@ The install script writes to a writable prefix and falls back to `$HOME/.local/b
 | A tool reports a missing capability | Revoke that grant or client in `/admin/clients`, then log in again with only the required capabilities selected. |
 | `machine already connected` appears | Only one agent process can use a machine name. Stop the foreground process before starting the installed service. |
 | OAuth works but a private hostname does not connect | Confirm both devices are on the tailnet and that the agent trusts the relay certificate. |
-| A v0.5.0 health field is missing | Confirm the target source build is running, `report_system` is true, the agent is online and unpaused, and the client has `read` access to that machine. Older agents omit the fields. |
+| A v0.5.0 health field is missing | Confirm `v0.5.0` is running, `report_system` is true, the agent is online and unpaused, and the client has `read` access to that machine. Older agents omit the fields. |
 
 ## Roadmap
 
-[ROADMAP.md](ROADMAP.md) distinguishes `v0.4.0` history, the target `v0.5.0` source snapshot, and later work. P2P transfer, fan-out, upstream MCP proxying, and additional command isolation remain later items.
+[ROADMAP.md](ROADMAP.md) covers later work. P2P transfer, fan-out, upstream MCP proxying, and additional command isolation remain later items.
 
 ## Contributing
 

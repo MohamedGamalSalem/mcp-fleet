@@ -10,16 +10,16 @@
 - The optional Docker sandbox for `run_command` and `start_job`, `--allow`, `--client-ca`, and the checksum-verified installer.
 - The Playwright `browser` tool and opt-in macOS and Windows desktop controls.
 
-## Target v0.5.0 source
+## v0.5.0
 
-`v0.5.0` is the target for this source snapshot. These changes differ from `v0.4.0`. Hosted downloads require an immutable published `v0.5.0` release.
+`v0.5.0` is available from the [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0). The release provides Linux and macOS `.tar.gz` archives and Windows `.zip` archives for amd64 and arm64. Compare each archive's SHA-256 hash with [`checksums.txt`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/checksums.txt). These changes differ from `v0.4.0`.
 
 - Private dashboard health for connected reporting agents, including system specifications, CPU, memory, disks, uptime, stale samples, and low-disk attention.
 - Dashboard rows for static client tokens with machine scope, capability scope, status, expiry, and last use.
 - Optional heartbeat telemetry from agents with `"report_system": true` in the existing `agent.json`. The default is off, and there is no enrollment CLI flag.
 - Optional `system` and `system_updated_at` fields in `list_machines` for connected, unpaused reporting agents when the client has `read` access to that machine. Older agents omit the fields.
 - A stricter default denylist for agent config, environment files, DSA keys, and additional certificate, key store, and PuTTY key formats. Default and custom patterns match without case.
-- Source ZIP builds need Go 1.25 or newer. Build `./cmd/fleet-relay` and `./cmd/fleet-agent` from the extracted source tree. Hosted downloads require an immutable published `v0.5.0` release.
+- Source builds need Go 1.25 or newer. Build `./cmd/fleet-relay` and `./cmd/fleet-agent` from the tagged source tree.
 
 ## Next
 

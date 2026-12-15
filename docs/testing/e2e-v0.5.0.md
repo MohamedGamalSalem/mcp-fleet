@@ -1,8 +1,10 @@
-# v0.5.0 source verification
+# v0.5.0 verification report
 
-These checks cover the target `v0.5.0` source tree, including dashboard health, system telemetry, static client grants, and the protected local configuration defaults. They do not describe `v0.4.0`. Release archives remain unpublished.
+These checks are preflight verification for the [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0). They cover the source tree, hosted CI, a full Linux run, and a snapshot run on a disposable Ubuntu runner, including dashboard health, system telemetry, static client grants, and the protected local configuration defaults.
 
-The full script and CI results below were confirmed on 2026-12-13 UTC. The snapshot packaging check used the release configuration without publishing artifacts.
+The full script and CI results below were confirmed on 2026-12-13 UTC. The snapshot packaging check used the release configuration without publishing artifacts. The published release archives require separate download verification.
+
+## Preflight checks
 
 | Check | Status | Observed result |
 | --- | --- | --- |
@@ -19,11 +21,11 @@ The full script and CI results below were confirmed on 2026-12-13 UTC. The snaps
 | Live admin dashboard | Pass | `TestAdminDashboard` passed on a fresh loopback relay. |
 | Dashboard browser checks | Pass | Headless Chromium checked dashboard login, simulated data for three devices, responsive layout, and light and dark themes. |
 | Full host acceptance | Pass | `bash scripts/e2e.sh` passed on a disposable Ubuntu x86-64 runner with Go 1.25.0 and Node 22. The final marker was `e2e ok`. |
-| Snapshot packaging | Pass | GoReleaser 2.20.6 configuration checking and an unpublished local snapshot build passed on the same production configuration. Six archives had SHA-256 checksums, expected files and documentation, executable binaries, and a Linux amd64 tray. Nothing was published. |
+| Snapshot packaging | Pass | GoReleaser 2.20.6 configuration checking and a snapshot build on a disposable Ubuntu runner passed on the same production configuration. Six archives had SHA-256 checksums, expected files and documentation, executable binaries, and a Linux amd64 tray. The snapshot run did not publish artifacts. |
 
-The cross-build targets use Linux, macOS, and Windows on amd64 and arm64. Their release format is `.tar.gz` for macOS and Linux and `.zip` for Windows. Snapshot archives are local build output. A published `v0.5.0` release with downloadable artifacts remains pending.
+The cross-build targets use Linux, macOS, and Windows on amd64 and arm64. Their release format is `.tar.gz` for macOS and Linux and `.zip` for Windows. Snapshot archives were build output from the snapshot run. The [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0) hosts the downloadable archives and [`checksums.txt`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/checksums.txt).
 
-The source preview also includes a browser check that requires Playwright and Chromium. The dashboard browser rows record separate source checks, not release publication.
+The source tree also includes a browser check that requires Playwright and Chromium. The dashboard browser rows record source behavior checks.
 
 ## Commands
 
@@ -46,6 +48,16 @@ For host-level acceptance, run the script on a disposable Ubuntu amd64 machine o
 
 The dashboard screenshot in the README uses simulated data for three online devices and one low-disk warning. It is illustrative and does not contain live system data or credentials.
 
-## Release state
+## Verify release downloads
 
-The source and snapshot checks passed. Hosted `v0.5.0` artifacts are not published, so hosted install links are not available yet. After publication, compare each release archive with the `checksums.txt` from that immutable release.
+The preflight results above do not verify the hosted `v0.5.0` archives. Before you extract or run an archive, compare its SHA-256 hash with the [`checksums.txt`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/checksums.txt) from the [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0).
+
+From a new directory, download `checksums.txt` and the archive for your platform. This example uses the Linux amd64 archive.
+
+```bash
+curl -fsSLO https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/checksums.txt
+curl -fsSLO https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/mcp-fleet_0.5.0_linux_amd64.tar.gz
+grep 'mcp-fleet_0.5.0_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -
+```
+
+On macOS, replace `sha256sum -c -` with `shasum -a 256 -c -`. On Windows, run `Get-FileHash -Algorithm SHA256 .\mcp-fleet_0.5.0_windows_amd64.zip` in PowerShell and compare the result with the matching line in `checksums.txt`.

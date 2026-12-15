@@ -4,7 +4,7 @@ The relay is the MCP resource server and its own OAuth 2.1 authorization server.
 
 Static bearer tokens stay for clients that can only send a header. They are rows in the same `tokens` table.
 
-`v0.4.0` contains the core OAuth flow. The target `v0.5.0` source adds static-token visibility and system health to the operator dashboard. The `v0.5.0` changes are called out separately.
+`v0.4.0` contains the core OAuth flow. `v0.5.0` adds static-token visibility and system health to the operator dashboard. The `v0.5.0` additions are called out separately.
 
 ## Discovery
 
@@ -57,9 +57,9 @@ Shell tools run as the agent OS account. That account can read its `agent.json` 
 
 A static token created without `--grant` has every capability on its selected machines. `fleet-relay token revoke` and `fleet-relay oauth grant revoke` drop a grant on the next call. `fleet-relay oauth client revoke` removes the client and every grant it issued.
 
-### Changes in target v0.5.0
+### Changes in v0.5.0
 
-The current source tree adds optional system reporting to agent heartbeats. It is off by default. When enabled, a connected and unpaused reporting agent includes `system` and `system_updated_at` in `list_machines` for clients with `read` access to that machine. `read` is enough to inspect CPU, memory, disk, uptime, and health without granting `shell`.
+`v0.5.0` adds optional system reporting to agent heartbeats. It is off by default. When enabled, a connected and unpaused reporting agent includes `system` and `system_updated_at` in `list_machines` for clients with `read` access to that machine. `read` is enough to inspect CPU, memory, disk, uptime, and health without granting `shell`.
 
 Older agents omit the telemetry fields.
 
@@ -87,13 +87,13 @@ Protect the browser account that can reach the approval page and the relay owner
 
 The `v0.4.0` dashboard listed devices, OAuth clients, OAuth grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay. The same session opens `/admin/pair`.
 
-The target `v0.5.0` source adds authenticated device-health views and rows for static bearer-token grants. A static token row identifies the token, its machine and capability scope, status, expiry, and last use. The raw token remains unavailable.
+`v0.5.0` adds authenticated device-health views and rows for static bearer-token grants. A static token row identifies the token, its machine and capability scope, status, expiry, and last use. The raw token remains unavailable.
 
 ## Device pairing
 
 `fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or at `/admin/pair` after a dashboard login with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked. The running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
 
-To enable target `v0.5.0` system reporting, stop the agent and set `"report_system": true` in the existing `agent.json`. Preserve the credential, machine identity, and roots, keep the file protected with mode `0600` on Unix-like systems, and restart the agent. The [README changes since v0.4.0](../README.md#changes-since-v040) include a standard-library script that updates the existing file without printing the credential. This setting has no enrollment CLI flag. Do not enroll again.
+To enable system reporting, stop the agent and set `"report_system": true` in the existing `agent.json`. Preserve the credential, machine identity, and roots, keep the file protected with mode `0600` on Unix-like systems, and restart the agent. The [README changes since v0.4.0](../README.md#changes-since-v040) include a standard-library script that updates the existing file without printing the credential. This setting has no enrollment CLI flag. Do not enroll again.
 
 ## Out of this cut
 
