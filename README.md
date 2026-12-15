@@ -7,9 +7,12 @@ Connect Codex or another MCP client to your computers through one relay. You cho
 
 [Download v0.5.0](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0) · [Quickstart](#quickstart) · [Changes since v0.4.0](#changes-since-v040) · [Private setup](#private-multi-machine-setup) · [Security](#security) · [CLI reference](#cli-reference) · [MCP tools](#mcp-tools) · [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) · [MIT License](LICENSE) · [Go 1.25](go.mod)
 
-![Fleet dashboard showing laptop, relay-host, and workstation online with a low-disk warning](assets/dashboard.png)
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/fleet-disk-space.gif">
+  <img src="assets/dashboard.png" alt="Fleet dashboard showing laptop, relay-host, and workstation online with low disk space on workstation">
+</picture>
 
-*Example dashboard data. `laptop`, `relay-host`, and `workstation` are online. `workstation` has a low-disk warning. All values shown are simulated.*
+*With three machines online, select **Attention** and expand `workstation` to find the drive running low on space. All data is simulated.*
 
 ## What it does
 
