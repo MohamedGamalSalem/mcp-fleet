@@ -13,6 +13,8 @@ These checks used temporary application folders, Fleet configuration and a separ
 | Desktop launch without Go | Pass | Both Linux launchers, Install Fleet and Start Fleet, worked with only shell utilities and a test browser opener on `PATH`. Only installation created shortcuts. |
 | Sample workspace | Pass | Real sign-in, clipboard copy, read-only approval, sample read, hidden system reporting, revocation and dashboard shutdown worked on both paths. |
 | Clients and pairing | Pass | Codex CLI completed sign-in and revocation. The standalone walkthrough read the sample as one approved device. With two paired devices no grant was preselected. |
+| Linux app menu | Pass | GIO launched both entries with a recording terminal in temporary paths containing spaces, literal percent signs, equals signs and desktop field codes. The installed programs reported `0.6.0`. |
+| Mixed packages | Pass | An agent for another CPU and an agent from a different commit were both rejected. The installed pair stayed byte-for-byte unchanged. |
 | Documentation | Pass | Local links and image references resolved. The README fit 320, 375 and 1130 pixel viewports with the tool list open or closed. |
 
 ## Reproduce

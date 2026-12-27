@@ -56,14 +56,21 @@ func shortcuts(apps, stage string) error {
 		{"Start Fleet", "fleet-relay", "quickstart --open"},
 		{"Join Fleet", "fleet-agent", "join"},
 	} {
+		command := `"` + q.Replace(filepath.Join(apps, entry.bin)) + `"`
+		// GIO checks the first word as an executable path before expanding
+		// %% field codes. Keep the directory in a separate argument in this
+		// case. -C consumes the whole path, including any '=' characters.
+		if strings.Contains(apps, "%") {
+			command = `/usr/bin/env -C "` + q.Replace(apps) + `" ./` + entry.bin
+		}
 		body := fmt.Sprintf(`[Desktop Entry]
 Type=Application
 Name=%s
-Exec="%s" %s
+Exec=%s %s
 Icon=utilities-terminal
 Terminal=true
 Categories=Utility;
-`, entry.name, q.Replace(filepath.Join(apps, entry.bin)), entry.args)
+`, entry.name, command, entry.args)
 		if err := os.WriteFile(filepath.Join(stage, shortcutNames[i]), []byte(body), 0644); err != nil {
 			return err
 		}
