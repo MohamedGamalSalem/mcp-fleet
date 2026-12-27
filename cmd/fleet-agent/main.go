@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/agent"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/desktop"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/version"
 )
 
@@ -26,6 +27,11 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "dashboard":
+		if err := dashboard(os.Args[2:], os.Stdin, os.Stdout, desktop.Open); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "join":
 		if err := join(os.Args[2:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
 			fmt.Fprintln(os.Stderr, err)
@@ -75,6 +81,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
+  fleet-agent dashboard [--config PATH | --relay URL] [--print]
   fleet-agent join [--config PATH]
   fleet-agent enroll --relay URL --name NAME --root DIR [--run] [--read-only] [--report-system] [--code CODE] [--root DIR] [--config PATH] [--browser-origin ORIGIN] [--computer-use] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
   fleet-agent run [--config PATH] [--report-system] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]

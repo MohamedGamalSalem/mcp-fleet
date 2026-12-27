@@ -34,6 +34,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>{{.Title}} · mcp-fleet</title>
+  {{if or (eq .Kind "passkeys") (and .Quickstart (eq .Kind "devices"))}}<script defer src="/admin/static/copy.js"></script>{{end}}
+  {{if eq .Kind "passkeys"}}<script defer src="/admin/static/passkeys.js"></script>{{end}}
   {{if and .Quickstart (eq .Kind "devices")}}<script defer src="/admin/static/workspace.js"></script>{{end}}
   <link rel="stylesheet" href="/admin/static/admin.css">
 </head>
@@ -46,6 +48,7 @@
     {{if not .Quickstart}}<a href="/admin/pair"{{if eq .Kind "pair"}} aria-current="page"{{end}}>Pair</a>{{end}}
     <a href="/admin/clients"{{if eq .Kind "clients"}} aria-current="page"{{end}}>{{if .Quickstart}}App access{{else}}Clients{{end}}</a>
     <a href="/admin/audit"{{if eq .Kind "audit"}} aria-current="page"{{end}}>{{if .Quickstart}}Activity{{else}}Audit{{end}}</a>
+    {{if .Passkeys}}<a href="/admin/passkeys"{{if eq .Kind "passkeys"}} aria-current="page"{{end}}>Passkeys</a>{{end}}
     <form class="inline" method="post" action="/admin/logout">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <button type="submit">Log out</button>
@@ -73,6 +76,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>Sign in · mcp-fleet</title>
+  {{if .HasPasskey}}<script defer src="/admin/static/passkeys.js"></script>{{end}}
   <link rel="stylesheet" href="/admin/static/admin.css">
 </head>
 <body class="login-page">
@@ -87,15 +91,25 @@
     <p class="muted">Enter the one-time code from the Fleet window on this computer. Leave that window open while you use Fleet.</p>
     {{else}}
     <h1 id="login-title">Fleet sign in</h1>
-    <p class="muted">Generate a one-time owner code on the relay host, then enter it below.</p>
+    {{if .HasPasskey}}
+    <p class="muted">Use your screen lock, phone, or security key to open the dashboard.</p>
+    <button type="button" class="passkey-primary" id="passkey-login" hidden>Sign in with a passkey</button>
+    <p class="passkey-status" role="status" aria-live="polite"></p>
+    <details id="code-option" open>
+      <summary>Use a one-time code</summary>
+    {{else if .Passkeys}}
+    <p class="muted">After your first sign-in, save a passkey to use your screen lock or phone next time.</p>
+    {{end}}
+    <p class="muted">On the computer running the relay, get a one-time owner code. Use the same account and database as your relay.</p>
     <p><code class="code-command">fleet-relay oauth code</code></p>
     {{end}}
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
-    <form method="post" action="/admin/login" autocomplete="off">
-      <label>Approval code<br><input type="password" name="code" autocomplete="one-time-code" required autofocus></label>
+    <form method="post" action="{{if eq .Kind "pair"}}/admin/pair/login{{else}}/admin/login{{end}}" autocomplete="off">
+      <label>Approval code<br><input type="password" name="code" autocomplete="one-time-code" required{{if not .HasPasskey}} autofocus{{end}}></label>
       {{if .Quickstart}}<p class="muted">Expired or already used? Press Enter in the Fleet window for a new code.</p>{{end}}
       <p><button type="submit">Sign in</button></p>
     </form>
+    {{if .HasPasskey}}</details>{{end}}
   </section>
 </main>
 </body>
@@ -118,6 +132,12 @@
   </div>
   <a class="refresh" href="/admin{{if .Show}}?show={{.Show}}{{end}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 .25 4M13 2.5V6H9.5"/></svg>Refresh devices</a>
 </div>
+{{if and .Passkeys (not .HasPasskey)}}
+<aside class="passkey-invite">
+  <div><strong>Skip the code next time</strong><br><span class="muted">Save a passkey to sign in from your other devices.</span></div>
+  <a href="/admin/passkeys">Set up a passkey</a>
+</aside>
+{{end}}
 <section class="toolbar" aria-label="Filter machines">
   <nav class="fleet-counts" aria-label="Filter machines">
     <a class="count" href="/admin"{{if not .Show}} aria-current="page"{{end}}><strong class="count-value">{{.MachineCount}}</strong><span>All</span></a>
@@ -288,6 +308,8 @@
 {{end}}
 </section>
 
+{{else if eq .Kind "passkeys"}}
+{{template "passkeys" .}}
 {{else if eq .Kind "clients"}}
 {{if .Quickstart}}
 {{template "apps" .}}

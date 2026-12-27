@@ -9,7 +9,7 @@ import (
 
 const ext = ""
 
-var shortcutNames = []string{"Start Fleet.command", "Join Fleet.command"}
+var shortcutNames = []string{"Start Fleet.command", "Join Fleet.command", "Fleet Dashboard.command"}
 
 func locations() (layout, error) {
 	home, err := os.UserHomeDir()
@@ -26,7 +26,7 @@ func copyProgram(src, dst string) error {
 }
 
 func shortcuts(_ string, stage string) error {
-	for i, action := range []string{"./fleet-relay quickstart --open", "./fleet-agent join"} {
+	for i, action := range []string{"./fleet-relay quickstart --open", "./fleet-agent join", "./fleet-agent dashboard"} {
 		script := fmt.Sprintf(`#!/bin/sh
 cd "$(/usr/bin/dirname "$0")" || exit 1
 if ! %s; then

@@ -718,3 +718,67 @@ td .status { margin-block: -2px; }
 .local-app p { margin: 7px 0 0; font-size: .88rem; }
 .approve .decline { background: transparent; color: var(--ink); border-color: var(--line); }
 .approve .decline:hover { color: var(--ink); border-color: var(--ink); background: var(--surface-subtle); }
+
+/* Standalone dashboard sign-in and passkey management. */
+button.passkey-primary, .passkey-invite a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 42px;
+  background: var(--ink);
+  color: var(--canvas);
+  border: 1px solid var(--ink);
+  border-radius: 5px;
+  padding: 9px 15px;
+  font-size: .9rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+button.passkey-primary[hidden] { display: none; }
+button.passkey-primary:hover, .passkey-invite a:hover {
+  background: var(--accent); color: #111; border-color: var(--accent);
+}
+button.passkey-primary:disabled { opacity: .6; }
+.passkey-status:empty { display: none; }
+.passkey-status { margin: 12px 0 0; color: var(--muted); }
+.passkey-invite {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px 20px;
+  margin: 0 0 24px;
+  background: var(--surface);
+}
+#code-option { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 16px; }
+#code-option summary, .passkey-page summary {
+  cursor: pointer; font-weight: 600; font-size: .91rem; color: var(--accent-ink);
+}
+#code-option[open] summary, .saved-passkeys details[open] summary { margin-bottom: 14px; }
+.passkey-page { width: 100%; max-width: 640px; margin: auto; }
+.passkey-page > p { max-width: 62ch; margin-bottom: 24px; }
+.passkey-page h2 { font-size: 1.12rem; }
+.passkey-ready h2 { color: var(--ok-ink); }
+.passkey-ready code { display: block; overflow-wrap: anywhere; white-space: normal; margin-bottom: 14px; }
+.passkey-ready button { margin: 0 10px 8px 0; }
+.passkey-ready a { display: inline-block; }
+.passkey-ready button[hidden] { display: none; }
+.passkey-more[open] > summary { margin-bottom: 12px; }
+.passkey-page input { display: block; width: 100%; margin: 6px 0 14px; }
+.passkey-page button { max-width: 100%; white-space: normal; }
+.saved-passkeys { padding: 0; list-style: none; }
+.saved-passkeys li { overflow-wrap: anywhere; margin-bottom: 12px; }
+.saved-passkeys p { margin: 6px 0; font-size: .9rem; }
+.saved-passkeys details { margin-top: 14px; }
+.saved-passkeys summary { color: var(--danger-ink); }
+@media (max-width: 760px) {
+  body > header nav { flex-wrap: wrap; }
+}
+
+@media (max-width: 420px) {
+  body > header nav:has(a[href="/admin/passkeys"]) { display: grid; grid-template-columns: repeat(3, 1fr); }
+  body > header nav:has(a[href="/admin/passkeys"]) > * { display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; }
+}

@@ -53,7 +53,7 @@ func dispatch(args []string) (handled bool, err error) {
 		if err != nil {
 			return true, err
 		}
-		return true, openURL(DashboardURL(cfg.RelayURL))
+		return true, openDashboard(cfg.RelayURL)
 	case "logs":
 		name, logArgs := logsCommand()
 		cmd := execCommand(name, logArgs...)

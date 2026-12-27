@@ -1,0 +1,62 @@
+{{define "passkeys"}}
+<div class="passkey-page">
+  <h1>Passkeys</h1>
+  {{if .Keys}}
+  <section class="card passkey-ready">
+    <h2>Passkey sign-in is ready</h2>
+    <p>Open this link on another device on your private network. Choose <strong>Sign in with a passkey</strong> and follow the prompt.</p>
+    <code id="dashboard-address">{{.DashboardURL}}</code>
+    <button type="button" data-copy="dashboard-address" hidden>Copy dashboard link</button>
+    <a href="/admin">Back to devices</a>
+  </section>
+  {{else}}
+  <p class="muted">Sign in with your screen lock, phone or security key on any device that can reach your relay.</p>
+  {{end}}
+  <section class="card">
+    {{if not .Fresh}}
+    <h2>Confirm it’s you</h2>
+    <p>For your security, sign in again before adding or removing a passkey.</p>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Sign in again</button>
+    </form>
+    {{else if .AtKeyLimit}}
+    <p>You’ve reached the limit of 12 passkeys. Remove one to make room.</p>
+    {{else}}
+    {{if .Keys}}<details class="passkey-more"><summary>Add another passkey</summary>{{else}}<h2>Save your first passkey</h2>{{end}}
+    <p>Choose your phone or a synced password manager to use one passkey across devices. Only save a passkey on a device you control. It gives full dashboard access.</p>
+    <form id="passkey-add" method="post" action="/admin/passkeys/register/begin" hidden>
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label for="passkey-name">Passkey name</label>
+      <input type="text" id="passkey-name" name="name" required maxlength="48" placeholder="My phone" autocomplete="off" value="{{if not .Keys}}My passkey{{end}}">
+      <button type="submit" class="passkey-primary">Save passkey</button>
+    </form>
+    <noscript>Enable JavaScript to save a passkey.</noscript>
+    <p class="passkey-status" role="status" aria-live="polite"></p>
+    {{if .Keys}}</details>{{end}}
+    {{end}}
+  </section>
+  {{if .Keys}}
+  <h2>Saved passkeys</h2>
+  <ul class="saved-passkeys">
+  {{range .Keys}}
+    <li class="card">
+      <div><strong>{{.Name}}</strong><p class="muted">Added {{.Created}} · {{if eq .LastUsed "Not used yet"}}Not used yet{{else}}Last used {{.LastUsed}}{{end}}</p></div>
+      {{if $.Fresh}}
+      <details>
+        <summary>Remove</summary>
+        <p>Removing this passkey signs you out of every dashboard. Keep another passkey or access to the relay for a one-time code.</p>
+        <form method="post" action="/admin/passkeys/remove">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="id" value="{{.ID}}">
+          <button class="danger" type="submit">Remove and sign out everywhere</button>
+        </form>
+      </details>
+      {{end}}
+    </li>
+  {{end}}
+  </ul>
+  {{end}}
+  <p class="muted">Lost a device? Use another passkey or sign in with a one-time owner code from the relay, then remove the lost passkey here.</p>
+</div>
+{{end}}

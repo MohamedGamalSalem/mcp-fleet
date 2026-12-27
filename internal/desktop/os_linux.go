@@ -13,7 +13,7 @@ import (
 
 const ext = ""
 
-var shortcutNames = []string{"mcp-fleet-start.desktop", "mcp-fleet-join.desktop"}
+var shortcutNames = []string{"mcp-fleet-start.desktop", "mcp-fleet-join.desktop", "mcp-fleet-dashboard.desktop"}
 
 func locations() (layout, error) {
 	data := os.Getenv("XDG_DATA_HOME")
@@ -55,6 +55,7 @@ func shortcuts(apps, stage string) error {
 	for i, entry := range []struct{ name, bin, args string }{
 		{"Start Fleet", "fleet-relay", "quickstart --open"},
 		{"Join Fleet", "fleet-agent", "join"},
+		{"Fleet Dashboard", "fleet-agent", "dashboard"},
 	} {
 		command := `"` + q.Replace(filepath.Join(apps, entry.bin)) + `"`
 		// GIO checks the first word as an executable path before expanding

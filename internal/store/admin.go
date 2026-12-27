@@ -13,12 +13,21 @@ import (
 type AdminSession struct {
 	ID        string
 	CSRF      string
+	CreatedAt time.Time
 	ExpiresAt time.Time
 }
 
 // CreateAdminSession stores a hashed session cookie and a CSRF token.
 // The raw cookie value is returned once.
 func (s *Store) CreateAdminSession(ttl time.Duration) (raw string, sess AdminSession, err error) {
+	return createAdminSession(s.db, ttl)
+}
+
+type sessionWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func createAdminSession(db sessionWriter, ttl time.Duration) (raw string, sess AdminSession, err error) {
 	if ttl <= 0 {
 		ttl = 12 * time.Hour
 	}
@@ -33,11 +42,12 @@ func (s *Store) CreateAdminSession(ttl time.Duration) (raw string, sess AdminSes
 	sess = AdminSession{
 		ID:        NewID("ads_"),
 		CSRF:      csrf,
+		CreatedAt: time.Now(),
 		ExpiresAt: time.Now().Add(ttl),
 	}
-	_, err = s.db.Exec(
+	_, err = db.Exec(
 		`INSERT INTO admin_sessions (id, token_hash, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
-		sess.ID, sum, sess.CSRF, nowMS(), sess.ExpiresAt.UnixMilli(),
+		sess.ID, sum, sess.CSRF, sess.CreatedAt.UnixMilli(), sess.ExpiresAt.UnixMilli(),
 	)
 	if err != nil {
 		return "", AdminSession{}, err
@@ -53,10 +63,10 @@ func (s *Store) AdminSessionByToken(raw string) (AdminSession, error) {
 	sum := auth.HashSecret(raw)
 	var sess AdminSession
 	var hash []byte
-	var expires int64
+	var created, expires int64
 	err := s.db.QueryRow(
-		`SELECT id, token_hash, csrf, expires_at FROM admin_sessions WHERE token_hash = ?`, sum,
-	).Scan(&sess.ID, &hash, &sess.CSRF, &expires)
+		`SELECT id, token_hash, csrf, created_at, expires_at FROM admin_sessions WHERE token_hash = ?`, sum,
+	).Scan(&sess.ID, &hash, &sess.CSRF, &created, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		auth.SecretEqual(sum, dummyHash)
 		return AdminSession{}, ErrUnauthorized
@@ -67,6 +77,7 @@ func (s *Store) AdminSessionByToken(raw string) (AdminSession, error) {
 	if !auth.SecretEqual(hash, sum) {
 		return AdminSession{}, ErrUnauthorized
 	}
+	sess.CreatedAt = time.UnixMilli(created)
 	sess.ExpiresAt = time.UnixMilli(expires)
 	if time.Now().After(sess.ExpiresAt) {
 		_, _ = s.db.Exec(`DELETE FROM admin_sessions WHERE id = ?`, sess.ID)

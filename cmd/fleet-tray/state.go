@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/agent"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/desktop"
 )
 
 // Status is the file the agent writes beside its config. It has no credential.
@@ -40,21 +41,12 @@ func SetKeepAwake(path string, on bool) error {
 	return agent.SaveConfig(path, cfg)
 }
 
-func DashboardURL(relay string) string {
-	return strings.TrimRight(relay, "/") + "/admin"
-}
-
-func openURL(raw string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", raw)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", raw)
-	default:
-		cmd = exec.Command("xdg-open", raw)
+func openDashboard(address string) error {
+	target, err := desktop.DashboardURL(address)
+	if err != nil {
+		return err
 	}
-	return cmd.Start()
+	return desktop.Open(target)
 }
 
 func logsCommand() (string, []string) {

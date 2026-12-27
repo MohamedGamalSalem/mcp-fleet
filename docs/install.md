@@ -1,4 +1,4 @@
-# Install MCP Fleet v0.6.0
+# Install MCP Fleet v0.6.1
 
 [Back to mcp-fleet](../README.md) · [Read your first file](quickstart.md) · [Command-line downloads](#choose-your-download) · [Private HTTPS relay](relay.md)
 
@@ -8,9 +8,9 @@ Choose your system, then extract the entire download. Fleet selects the right 64
 
 | Get MCP Fleet | Open the extracted **MCP Fleet** folder |
 | --- | --- |
-| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
-| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
-| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
 
 **Install Fleet** opens a browser with a sample folder. Keep the terminal open for the sign-in code. [Connect an app and read the sample](quickstart.md#connect-the-app). If you just want to try it, open **Start Fleet** from the extracted folder to skip installation. Only use **Join Fleet** with a [private relay](relay.md) you trust.
 
@@ -22,13 +22,15 @@ Choose your system, then extract the entire download. Fleet selects the right 64
 | Windows | Search for **Start Fleet** in the Start menu | `%LOCALAPPDATA%\Programs\MCP Fleet` |
 | Linux | Open **Start Fleet** in the applications menu | `~/.local/share/mcp-fleet/desktop` |
 
-The installer copies just the two programs that match your computer and creates **Start Fleet** and **Join Fleet** shortcuts. It leaves your shell’s `PATH`, startup settings and app approvals alone. Windows uses the built-in Windows PowerShell to copy the files and create shortcuts. On Linux, a custom `XDG_DATA_HOME` replaces `~/.local/share`. If you use a locked-down computer, follow your organization’s software policy.
+The installer copies just the two programs that match your computer and creates **Start Fleet**, **Join Fleet** and **Fleet Dashboard** shortcuts. It leaves your shell’s `PATH`, startup settings and app approvals alone. Windows uses the built-in Windows PowerShell to copy the files and create shortcuts. On Linux, a custom `XDG_DATA_HOME` replaces `~/.local/share`. If you use a locked-down computer, follow your organization’s software policy.
+
+**Already joined a private relay?** Choose **Fleet Dashboard** in the same location or in the extracted folder. It opens your saved relay in your browser. If the agent runs under another account, paste the trusted HTTPS address when prompted. [Set up a passkey](relay.md#sign-in-with-a-passkey)
 
 ## Verify a download
 
-Use the official [GitHub release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.6.0). The Mac build is not notarized by Apple and the Windows build does not carry a publisher signature. If your system blocks Fleet, keep its protections enabled. A checksum detects a changed or incomplete file. It does not establish the publisher’s identity.
+Use the official [GitHub release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.6.1). The Mac build is not notarized by Apple and the Windows build does not carry a publisher signature. If your system blocks Fleet, keep its protections enabled. A checksum detects a changed or incomplete file. It does not establish the publisher’s identity.
 
-To check the file before opening it, find its name in [checksums.txt](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/checksums.txt). Open a terminal in the folder containing the downloaded archive and run the command for your system. Compare all 64 characters, ignoring capitalization. **Stop if they differ.**
+To check the file before opening it, find its name in [checksums.txt](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/checksums.txt). Open a terminal in the folder containing the downloaded archive and run the command for your system. Compare all 64 characters, ignoring capitalization. **Stop if they differ.**
 
 | System | Command |
 | --- | --- |
@@ -39,8 +41,9 @@ To check the file before opening it, find its name in [checksums.txt](https://gi
 ## Update or remove Fleet
 
 - **Update a desktop install.** Choose **Stop Fleet** and stop any running **Join Fleet** session. Download the new version into a fresh folder, verify it and open **Install Fleet** again. When installation finishes, you can remove the extracted copy after closing the Fleet window.
+- **Enable passkeys on an existing relay.** Upgrade the relay first. Use your private HTTPS hostname and port as `--public-url`, for example `https://relay.example.com:9443`. Browsers can sign in immediately after [one-time setup](relay.md#sign-in-with-a-passkey). Existing v0.6.0 agents can stay installed. Update the desktop download for the new **Fleet Dashboard** shortcut.
 - **Upgrade a standalone relay or agent.** Back up the relay database and agent configuration privately while stopped. Update the programs in the location each service actually uses and restart with the same settings. The desktop installer leaves command-line and service installations alone. v0.5.0 did not enforce `read_only` on the agent. Review existing grants and revoke any you no longer need. [Permission details](reference.md#security)
-- **Remove Fleet.** Revoke unwanted connections under **App access** before you stop Fleet. Remove only Fleet’s programs and shortcuts in the locations above. On Windows, open `shell:programs` in File Explorer and remove the two shortcuts in **MCP Fleet**. On Linux, remove `mcp-fleet-start.desktop` and `mcp-fleet-join.desktop` in `~/.local/share/applications`. For portable use, remove the extracted folder.
+- **Remove Fleet.** Revoke unwanted connections under **App access** before you stop Fleet. Remove only Fleet’s programs and shortcuts in the locations above. On Windows, open `shell:programs` in File Explorer and remove the three shortcuts in **MCP Fleet**. On Linux, remove `mcp-fleet-start.desktop`, `mcp-fleet-join.desktop` and `mcp-fleet-dashboard.desktop` in `~/.local/share/applications`. For portable use, remove the extracted folder.
 - **Keep your files safe.** Removing the programs leaves the [starter folder and saved approvals](quickstart.md#other-folders-and-ports) in your user configuration directory. Reinstalling can restore access. Back up anything you want to keep before deleting saved data.
 
 ## Choose your download
@@ -51,15 +54,15 @@ Intel and AMD computers generally use **amd64**. Macs with an Apple chip and oth
 
 | Platform | `amd64` archive | `arm64` archive |
 | --- | --- | --- |
-| macOS | [`mcp-fleet_0.6.0_darwin_amd64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_darwin_amd64.tar.gz) | [`mcp-fleet_0.6.0_darwin_arm64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_darwin_arm64.tar.gz) |
-| Linux | [`mcp-fleet_0.6.0_linux_amd64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_linux_amd64.tar.gz) | [`mcp-fleet_0.6.0_linux_arm64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_linux_arm64.tar.gz) |
-| Windows | [`mcp-fleet_0.6.0_windows_amd64.zip`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_windows_amd64.zip) | [`mcp-fleet_0.6.0_windows_arm64.zip`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/mcp-fleet_0.6.0_windows_arm64.zip) |
+| macOS | [`mcp-fleet_0.6.1_darwin_amd64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_darwin_amd64.tar.gz) | [`mcp-fleet_0.6.1_darwin_arm64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_darwin_arm64.tar.gz) |
+| Linux | [`mcp-fleet_0.6.1_linux_amd64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_linux_amd64.tar.gz) | [`mcp-fleet_0.6.1_linux_arm64.tar.gz`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_linux_arm64.tar.gz) |
+| Windows | [`mcp-fleet_0.6.1_windows_amd64.zip`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_windows_amd64.zip) | [`mcp-fleet_0.6.1_windows_arm64.zip`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/mcp-fleet_0.6.1_windows_arm64.zip) |
 
 Only the Linux `amd64` archive includes `fleet-tray`. All archives include `fleet-relay` and `fleet-agent`.
 
 ## Install a release
 
-Choose one method below. The commands download the archive for you and compare it with [checksums.txt](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/checksums.txt). Stop if verification fails. Once both commands print `0.6.0`, go to [Run the relay and agent](#run-the-relay-and-agent).
+Choose one method below. The commands download the archive for you and compare it with [checksums.txt](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1/checksums.txt). Stop if verification fails. Once both commands print `0.6.1`, go to [Run the relay and agent](#run-the-relay-and-agent).
 
 ### macOS and Linux
 
@@ -67,8 +70,8 @@ Set `download_dir` to a new empty directory and `archive` to the archive from th
 
 ```sh
 download_dir="$HOME/mcp-fleet-download"
-archive=mcp-fleet_0.6.0_linux_amd64.tar.gz
-base=https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0
+archive=mcp-fleet_0.6.1_linux_amd64.tar.gz
+base=https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1
 (
   mkdir "$download_dir" || exit 1
   cd "$download_dir" || exit 1
@@ -88,7 +91,7 @@ fleet-relay --version &&
 fleet-agent --version
 ```
 
-Both version commands print `0.6.0`. In each separate terminal, run `export PATH="$HOME/mcp-fleet-download:$PATH"` for the default directory, or add your chosen download directory to your shell profile.
+Both version commands print `0.6.1`. In each separate terminal, run `export PATH="$HOME/mcp-fleet-download:$PATH"` for the default directory, or add your chosen download directory to your shell profile.
 
 ### Windows
 
@@ -97,8 +100,8 @@ Start in an empty folder. If `$HOME\mcp-fleet` already exists, choose a differen
 Set `$archive` to the `.zip` archive from the table for your platform. Run these PowerShell commands to download the archive and `checksums.txt`, verify the archive, extract it, and update `PATH`.
 
 ```powershell
-$archive = "mcp-fleet_0.6.0_windows_amd64.zip"
-$base = "https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0"
+$archive = "mcp-fleet_0.6.1_windows_amd64.zip"
+$base = "https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.1"
 Invoke-WebRequest "$base/$archive" -OutFile $archive
 Invoke-WebRequest "$base/checksums.txt" -OutFile checksums.txt
 $entries = @(Get-Content .\checksums.txt | Where-Object {
@@ -115,11 +118,11 @@ fleet-relay --version
 fleet-agent --version
 ```
 
-Both version commands print `0.6.0`. Add `%USERPROFILE%\mcp-fleet` to your user `PATH` for independent terminals, or run the `$env:PATH` line in each terminal that uses the binaries.
+Both version commands print `0.6.1`. Add `%USERPROFILE%\mcp-fleet` to your user `PATH` for independent terminals, or run the `$env:PATH` line in each terminal that uses the binaries.
 
 ### Optional installer for macOS and Linux
 
-For a per-user command-line install without desktop shortcuts, this example uses the [v0.6.0 install script](https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.0/scripts/install.sh) and pins the **binaries** to v0.6.0. It checks the archive and stages both programs before replacing any existing copies in `$HOME/.local/bin`. Review that location and stop existing Fleet processes before an upgrade.
+For a per-user command-line install without desktop shortcuts, this example uses the [v0.6.1 install script](https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.1/scripts/install.sh) and pins the **binaries** to v0.6.1. It checks the archive and stages both programs before replacing any existing copies in `$HOME/.local/bin`. Review that location and stop existing Fleet processes before an upgrade.
 
 ```bash
 (
@@ -127,7 +130,7 @@ For a per-user command-line install without desktop shortcuts, this example uses
   installer=$(mktemp "${TMPDIR:-/tmp}/fleet-install.XXXXXXXX") || exit 1
   trap 'unlink "$installer"' EXIT
   curl -fsSL \
-    https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/v0.6.0/scripts/install.sh \
+    https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/v0.6.1/scripts/install.sh \
     -o "$installer" || exit 1
   expected=0f11a98311372049bf48b20bffc3522a73032744da912d9a7fd69a62a0707336
   if command -v sha256sum >/dev/null 2>&1; then
@@ -136,14 +139,14 @@ For a per-user command-line install without desktop shortcuts, this example uses
     actual=$(shasum -a 256 < "$installer") || exit 1
   fi
   [ "${actual%% *}" = "$expected" ] || { echo "Installer checksum mismatch" >&2; exit 1; }
-  FLEET_VERSION=v0.6.0 FLEET_PREFIX="$HOME/.local/bin" sh "$installer"
+  FLEET_VERSION=v0.6.1 FLEET_PREFIX="$HOME/.local/bin" sh "$installer"
 ) &&
 export PATH="$HOME/.local/bin:$PATH" &&
 fleet-relay --version &&
 fleet-agent --version
 ```
 
-Both version commands print `0.6.0`. Run `export PATH="$HOME/.local/bin:$PATH"` in each terminal that uses the installed binaries, or add `$HOME/.local/bin` to your shell profile so independent terminals find them.
+Both version commands print `0.6.1`. Run `export PATH="$HOME/.local/bin:$PATH"` in each terminal that uses the installed binaries, or add `$HOME/.local/bin` to your shell profile so independent terminals find them.
 
 ## Build the source
 
@@ -276,7 +279,7 @@ codex mcp login fleet
 
 Use `codex mcp login fleet` later only when you need to reconnect.
 
-For this manual demo, make only the following selections. In v0.6.0, the default for one device already matches them. With multiple devices nothing starts checked.
+For this manual demo, make only the following selections. In v0.6.1, the default for one device already matches them. With multiple devices nothing starts checked.
 
 | Machine or row | Check | Uncheck |
 | --- | --- | --- |

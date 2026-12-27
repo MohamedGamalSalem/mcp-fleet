@@ -4,7 +4,7 @@ The relay is the MCP resource server and its own OAuth 2.1 authorization server.
 
 Static bearer tokens stay for clients that can only send a header. They are rows in the same `tokens` table.
 
-`v0.4.0` contains the core OAuth flow. `v0.5.0` adds static-token visibility and system health to the operator dashboard. `v0.6.0` adds read-only Quickstart and narrower approval defaults.
+`v0.4.0` contains the core OAuth flow. `v0.5.0` adds static-token visibility and system health to the operator dashboard. `v0.6.0` adds read-only Quickstart and narrower approval defaults. `v0.6.1` adds owner passkeys for private HTTPS dashboards.
 
 ## Discovery
 
@@ -94,7 +94,11 @@ Protect the browser account that can reach the approval page and the relay owner
 
 ## Dashboard
 
-`/admin` is the operator dashboard. It is served by `fleet-relay` from files embedded in the binary. Access uses a one-time code from `fleet-relay oauth code`, the same code the MCP approval page accepts. The code is stored as a SHA-256 hash and works once. A successful login sets an `HttpOnly` `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` when the relay origin is `https`. Each later POST carries the CSRF token from the page and must come from that origin.
+`fleet-relay` serves the operator dashboard at `/admin`. The first sign-in and recovery use a one-time code from `fleet-relay oauth code`. The same kind of code can approve an MCP client. Each code works once, defaults to 15 minutes and is stored as a SHA-256 hash. Generate separate codes for distinct approvals.
+
+Standalone relays can offer [passkey sign-in](relay.md#sign-in-with-a-passkey) when `--public-url` specifies an HTTPS origin with a DNS hostname. Use the exact configured address. A discoverable WebAuthn credential requires user verification. The browser checks the hostname and the relay checks the configured origin, including the port. A browser receives a two-minute, single-use challenge tied to a secure, host-only transaction cookie. The relay stores the public credential record in SQLite. The private key stays with the authenticator or synced passkey provider.
+
+Either login method creates a 12-hour `HttpOnly`, `SameSite=Strict` cookie named `fleet_admin` on the `/admin` path. The cookie is `Secure` on HTTPS. Authenticated changes require a CSRF token and the correct origin. Adding or removing a passkey requires an owner session created within the last 10 minutes. Removal signs out all dashboard sessions. Machine credentials and MCP tokens cannot sign in to the dashboard. Passkeys do not approve MCP clients.
 
 The `v0.4.0` dashboard listed devices, OAuth clients, OAuth grants, and the audit log. Pausing a device rejects tool calls aimed at it. Revoking a device closes its live socket. `--allow` and `--client-ca` apply to `/admin` because it is on the same listener as the rest of the relay. The same session opens `/admin/pair`.
 

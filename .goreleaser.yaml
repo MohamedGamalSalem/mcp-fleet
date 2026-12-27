@@ -64,6 +64,7 @@ archives:
       - assets/quickstart.png
       - assets/local-workspace.png
       - assets/app-access.png
+      - assets/passkey-login.png
       - docs/quickstart.md
       - docs/install.md
       - docs/relay.md
@@ -71,6 +72,7 @@ archives:
       - docs/oauth.md
       - docs/testing/e2e-quickstart.md
       - docs/testing/e2e-v0.6.0.md
+      - docs/testing/e2e-v0.6.1.md
       - src: "scripts/launch/{{ .Os }}/*"
         strip_parent: true
         info:
@@ -208,6 +210,10 @@ changelog:
 release:
   name_template: "MCP Fleet {{ .Tag }}"
   header: |
+    ## Open Fleet from any of your devices
+
+    **Already using a private relay?** Upgrade the relay first, then [set up a passkey](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/relay.md#sign-in-with-a-passkey) with one owner sign-in. Use **Fleet Dashboard** or bookmark your private HTTPS address. Sign in with your screen lock, phone or security key. Existing v0.6.0 agents can stay connected after the relay restarts.
+
     ## Download MCP Fleet
 
     Choose your operating system. Each file includes 64-bit Intel/AMD and ARM programs. No Go, Git or administrator account needed.

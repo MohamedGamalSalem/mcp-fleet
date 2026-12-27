@@ -56,18 +56,19 @@ func TestPackagedLaunchers(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for _, action := range []string{"Start", "Install", "Join"} {
-				file := action + " Fleet" + suffix
+			for _, action := range []string{"Start Fleet", "Install Fleet", "Join Fleet", "Fleet Dashboard"} {
+				file := action + suffix
 				src := filepath.Join("..", "..", "scripts", "launch", runtime.GOOS, file)
 				if err := os.WriteFile(filepath.Join(folder, file), []byte(read(t, src)), 0700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for _, c := range []struct{ action, program, args string }{
-				{"Start", "fleet-relay", "quickstart --open"}, {"Install", "fleet-relay", "install --open"}, {"Join", "fleet-agent", "join"},
+				{"Start Fleet", "fleet-relay", "quickstart --open"}, {"Install Fleet", "fleet-relay", "install --open"},
+				{"Join Fleet", "fleet-agent", "join"}, {"Fleet Dashboard", "fleet-agent", "dashboard"},
 			} {
 				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				file := c.action + " Fleet" + suffix
+				file := c.action + suffix
 				var cmd *exec.Cmd
 				if runtime.GOOS == "windows" {
 					cmd = exec.CommandContext(ctx, "cmd.exe", "/D", "/C", `.\`+file)

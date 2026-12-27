@@ -114,6 +114,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Additive and independent of the v6 tables so a v0.6.0 relay can
+	// still reopen this database during a rollback.
+	if _, err := db.Exec(passkeySchema); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := restrictDBFiles(path); err != nil {
 		db.Close()
 		return nil, err

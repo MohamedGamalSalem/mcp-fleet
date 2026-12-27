@@ -28,6 +28,11 @@
 - New approvals start with minimal permissions. The agent can enforce read-only access independently. Setup diagnostics and system reporting controls work with saved configurations.
 - The installer verifies and stages both binaries before replacing either. It attempts rollback on a failed replacement.
 
+## v0.6.1
+
+- [Fleet Dashboard](docs/relay.md#sign-in-with-a-passkey) opens the connected relay from a desktop shortcut or `fleet-agent dashboard`.
+- Passkeys support owner sign-in on a standalone HTTPS relay. The owner can remove a lost passkey and end every dashboard session. A one-time code remains available for recovery.
+
 ## Next
 
 - **P2P or LAN file transfer.** `transfer_file` accepts only `mode=relay`. A future mode can negotiate a direct path while keeping the relay on the signaling path.

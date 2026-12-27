@@ -44,6 +44,7 @@ type Server struct {
 	mcp        *mcp.Server
 	limit      ipLimit
 	oauthLimit ipLimit
+	passkeys   passkeyRequests
 	tools      CatalogPolicy
 	quickstart *LocalWorkspace
 }
@@ -134,8 +135,8 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
+	mux.Handle("GET /{$}", http.RedirectHandler("/admin", http.StatusSeeOther))
 	if s.quickstart != nil {
-		mux.Handle("GET /{$}", http.RedirectHandler("/admin", http.StatusSeeOther))
 		mux.HandleFunc("/admin/connect", s.handleAuthorize)
 		mux.HandleFunc("/admin/devices/", http.NotFound)
 		mux.HandleFunc("/admin/pair", http.NotFound)

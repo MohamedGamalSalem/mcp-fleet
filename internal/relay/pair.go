@@ -131,7 +131,6 @@ func (s *Server) pairLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.ConsumeApproval(r.FormValue("code")); err != nil {
-		w.WriteHeader(http.StatusUnauthorized)
 		s.renderPair(w, store.AdminSession{}, "login rejected")
 		return
 	}

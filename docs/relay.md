@@ -6,7 +6,7 @@ A **relay** is the address your app connects to. An **agent** on each computer m
 
 **Choose a relay you trust.** It handles file contents and command output in transit. The relay stores machine records, token hashes, pairing records, job metadata and a redacted audit log. File contents and command output are not saved in its database.
 
-If a trusted relay is already running, [pair a computer](#pair-a-computer). The [local Quickstart](quickstart.md) accepts no other devices.
+If a trusted relay is already running, [open the dashboard](#sign-in-with-a-passkey) or [pair another computer](#pair-a-computer). The [local Quickstart](quickstart.md) accepts no other devices.
 
 ## Set up a private HTTPS relay
 
@@ -49,13 +49,31 @@ Tailscale certificates expire. Renew them before expiry, replace the certificate
 
 ### 3. Sign in to the dashboard
 
-Open another terminal on the relay host. Run this as the same user with the same database path.
+Open **Fleet Dashboard** on a computer that has joined your relay. You can also open `https://relay-host.your-tailnet.ts.net:8787/admin` in a browser using your own hostname and port. The base address opens the same dashboard. Bookmark it on any device allowed to reach the relay.
 
-```sh
-fleet-relay oauth code --db "$HOME/mcp-fleet-relay/data/fleet.db"
-```
+### Sign in with a passkey
 
-From an allowed device, open `https://relay-host.your-tailnet.ts.net:8787/admin` with your hostname substituted. Enter that code, then select **Pair**. The code works once. You will generate a new code when connecting your app.
+**Already set up?** Click **Sign in with a passkey**. Confirm with your screen lock, phone or security key. If the passkey lives on your phone, choose the browser’s option to use another device and follow its QR prompt. You may need Bluetooth on both devices. Keep the relay running and stay connected to its private network.
+
+![Sign in to Fleet with a passkey or a one-time code](../assets/passkey-login.png)
+
+**Set up once** on a device you trust.
+
+1. [Upgrade the standalone relay](install.md#update-or-remove-fleet) to v0.6.1 or newer. Use its full HTTPS address, including any nonstandard port, for `--public-url`. Open that same address in your browser. A bare IP address or local HTTP Quickstart cannot use Fleet passkeys.
+2. If you signed in within the past 10 minutes, go to step 3. Otherwise sign in with a one-time owner code. Run the following command **on the relay computer**, using the relay’s account and database path. Enter the code only on your own dashboard. It works once and normally expires in 15 minutes.
+
+   ```sh
+   fleet-relay oauth code --db "$HOME/mcp-fleet-relay/data/fleet.db"
+   ```
+
+3. Choose **Set up a passkey** or **Passkeys**. Name it, click **Save passkey** and follow the prompt. Pick a synced password manager, a phone or a portable security key for use across computers. A device-only passkey stays on that device.
+4. Choose **Copy dashboard link** and try it on another device. The link contains no login codes or tokens. Each sign-in gives you a 12-hour owner session. Close it with **Log out** on shared computers.
+
+**Lost a device?** Use another passkey or choose **Use a one-time code** and repeat step 2. Open **Passkeys → Remove → Remove and sign out everywhere**. All dashboard sessions end. Your computers stay paired and your apps keep their existing permissions. Review **Clients** to revoke any unwanted app access.
+
+**No shortcut?** Use the bookmark or run `fleet-agent dashboard` with v0.6.1. If the agent runs under a different account, paste the trusted HTTPS address when asked. You can use a link ending in `/mcp`. Fleet opens only the dashboard address and never sends an agent token to the browser.
+
+Pairing a computer does not grant dashboard access. Keep all passkeys private. Each one gives full control of this relay. Connecting an MCP app still requires its own approval.
 
 ## Pair a computer
 

@@ -20,6 +20,7 @@ func TestLinuxDesktopExec(t *testing.T) {
 			for i, want := range []string{
 				tc.command + " quickstart --open",
 				strings.Replace(tc.command, "fleet-relay", "fleet-agent", 1) + " join",
+				strings.Replace(tc.command, "fleet-relay", "fleet-agent", 1) + " dashboard",
 			} {
 				entry := read(t, filepath.Join(dir, shortcutNames[i]))
 				if !strings.Contains(entry, "\nExec="+want+"\n") {

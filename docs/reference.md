@@ -2,7 +2,7 @@
 
 [Back to mcp-fleet](../README.md) · [Quickstart](quickstart.md) · [Manual setup](install.md) · [Private relay](relay.md)
 
-This reference covers [v0.6.0](install.md), including the desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
+This reference covers [v0.6.1](install.md), including the desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
 
 - [Relay commands](#fleet-relay) and [agent commands](#fleet-agent)
 - [Agent configuration](#agent-configuration), [services](#service-behavior) and [limits](#limits)
@@ -17,9 +17,9 @@ The examples assume the [command-line programs](install.md#choose-your-download)
 
 | Command | Flags |
 | --- | --- |
-| `install` | Copies the two adjacent programs and adds Start Fleet and Join Fleet for this user. `--open` starts Quickstart after installation. |
+| `install` | Copies the two adjacent programs and adds Start Fleet, Join Fleet and Fleet Dashboard for this user. `--open` starts Quickstart after installation. |
 | `quickstart` | `--open` (launch a browser and enable Open folder), `--root DIR` (one read-only project), `--port` (default `8787`, `0` selects a free port), `--report-system` (opt in for this run) |
-| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR, omit to allow every source) |
+| `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use, set to the full HTTPS origin with a DNS hostname for [dashboard passkeys](relay.md#sign-in-with-a-passkey)), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR, omit to allow every source) |
 | `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional, `0` means no expiry), `--grant machine=read,write,shell,git,transfer,browser,computer` (repeatable, omit for every capability), `--db` |
 | `oauth code` | `--ttl` (default `15m`), `--db` |
 | `oauth client list` / `oauth client revoke` | `--db`, revoke takes `--id` |
@@ -46,6 +46,7 @@ A name matches `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every c
 
 | Command | Flags |
 | --- | --- |
+| `dashboard` | Opens the saved relay’s `/admin` page. `--config PATH` selects another agent file. `--relay URL` uses a trusted HTTPS address instead. `--print` prints the link without opening a browser. Plain HTTP works only on loopback. |
 | `join` | `--config PATH` (optional). Guides read-only pairing or resumes an existing read-only device. |
 | `doctor` | `--config PATH`. Checks folders, file permissions, TLS settings and the public health endpoint without sending the machine credential. It does not test live agent authentication. |
 | `report-system on` / `off` | `--config PATH`. Saves a choice for the next agent start. |
@@ -268,7 +269,8 @@ Do not place owner credentials, the relay database, TLS private keys, or unrelat
 | No browser appeared | Open the dashboard address printed in the Fleet window. On macOS or Windows, check that you extracted the whole archive. |
 | The code was rejected | Press Enter in the local Fleet window for a fresh sign-in code. Pairing a different device uses a separate code from Join Fleet. |
 | Port 8787 is busy | Check for another Fleet window. Use `fleet-relay quickstart --port 0` to pick an available port and copy the new address. |
-| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.6.0 programs](install.md) to use the guided flow. |
+| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.6.1 programs](install.md) to use the guided flow. |
+| Passkey sign-in is missing | Open the relay’s configured HTTPS hostname and port in a modern browser. [Save a passkey](relay.md#sign-in-with-a-passkey) after your first owner login. Quickstart always uses the Fleet window’s code. |
 | A joined device is offline | Run `fleet-agent doctor` with the same `--config` if needed. Check the device on the relay dashboard. Use **Join Fleet** again to reconnect. |
 | `fleet-relay` or `fleet-agent` is not found | Run `export PATH="$HOME/.local/bin:$PATH"` in that terminal and add the same directory to your shell profile for independent terminals. Source builds use `$HOME/mcp-fleet-demo/bin`. |
 | The pairing code expired | For guided pairing, rerun `join`. For manual pairing, repeat your original `enroll` command with the same options and without `--code`. Refresh **Pair** and approve the new code within 10 minutes. |

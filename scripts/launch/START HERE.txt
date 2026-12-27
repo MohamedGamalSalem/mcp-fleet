@@ -3,6 +3,10 @@ MCP Fleet  |  Start here
 Keep this folder together. You can move it to your home folder.
 Fleet chooses the right program automatically. No Go installation is needed.
 
+Already joined a private relay? Open Fleet Dashboard in this folder.
+Sign in with a passkey. For first-time setup or recovery, see
+https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.1/docs/relay.md#sign-in-with-a-passkey
+
 1. Install Fleet for your user. Extract this entire folder first.
 
    macOS     Double-click Install Fleet.command.
@@ -16,7 +20,7 @@ Fleet chooses the right program automatically. No Go installation is needed.
 
    There is no Apple notarization or Windows publisher signature.
    If blocked, keep security protections on and check the download.
-   https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.0/docs/install.md
+   https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.1/docs/install.md
 
 
 2. Leave the Fleet window open. Enter its one-time code on the Fleet

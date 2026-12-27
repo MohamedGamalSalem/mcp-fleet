@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/agent"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/desktop"
 )
 
 func TestStatusAndKeepAwake(t *testing.T) {
@@ -36,7 +37,7 @@ func TestStatusAndKeepAwake(t *testing.T) {
 	if err != nil || loaded.KeepAwake == nil || *loaded.KeepAwake {
 		t.Fatalf("keep awake %+v %v", loaded.KeepAwake, err)
 	}
-	if got := DashboardURL(loaded.RelayURL); got != "http://127.0.0.1:8787/admin" {
+	if got, err := desktop.DashboardURL(loaded.RelayURL); err != nil || got != "http://127.0.0.1:8787/admin" {
 		t.Fatal(got)
 	}
 	out, _ := captureDispatch([]string{"status", "--config", cfgPath})

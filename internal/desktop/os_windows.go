@@ -11,7 +11,7 @@ import (
 
 const ext = ".exe"
 
-var shortcutNames = []string{"Start Fleet.lnk", "Join Fleet.lnk"}
+var shortcutNames = []string{"Start Fleet.lnk", "Join Fleet.lnk", "Fleet Dashboard.lnk"}
 
 func locations() (layout, error) {
 	local, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
@@ -56,5 +56,6 @@ function Add-FleetShortcut($name, $program, $arguments) {
 }
 Add-FleetShortcut 'Start Fleet' 'fleet-relay.exe' 'quickstart --open'
 Add-FleetShortcut 'Join Fleet' 'fleet-agent.exe' 'join'
+Add-FleetShortcut 'Fleet Dashboard' 'fleet-agent.exe' 'dashboard'
 `, apps, stage)
 }

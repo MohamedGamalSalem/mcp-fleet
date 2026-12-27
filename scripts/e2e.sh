@@ -48,6 +48,21 @@ RELAY=$RUN/bin/fleet-relay
 AGENT=$RUN/bin/fleet-agent
 DB=$RUN/fleet.db
 
+CHROME_BIN=${CHROME_BIN:-$(command -v google-chrome || command -v chromium || true)}
+if [[ -n "$CHROME_BIN" ]]; then
+  echo "== dashboard passkeys =="
+  if ! node -e 'require.resolve("playwright-core")' >/dev/null 2>&1; then
+    npm install --prefix "$RUN/webauthn" --no-audit --no-fund --no-save --ignore-scripts playwright-core@1.62.1
+  fi
+  CHROME_BIN="$CHROME_BIN" NODE_PATH="$RUN/webauthn/node_modules${NODE_PATH:+:$NODE_PATH}" \
+    node scripts/test-passkeys.cjs "$RELAY"
+elif [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+  echo "Chrome is required for the dashboard check in CI" >&2
+  exit 1
+else
+  echo "Skipping browser passkey test. Install Chromium or set CHROME_BIN to run it."
+fi
+
 echo "== per-user desktop installation =="
 desktop="$RUN/Desktop test"
 XDG_DATA_HOME="$desktop" "$RELAY" install
@@ -55,6 +70,8 @@ cmp "$RELAY" "$desktop/mcp-fleet/desktop/fleet-relay"
 cmp "$AGENT" "$desktop/mcp-fleet/desktop/fleet-agent"
 grep -F 'fleet-relay" quickstart --open' "$desktop/applications/mcp-fleet-start.desktop"
 grep -F 'fleet-agent" join' "$desktop/applications/mcp-fleet-join.desktop"
+grep -F 'fleet-agent" dashboard' "$desktop/applications/mcp-fleet-dashboard.desktop"
+test "$("$desktop/mcp-fleet/desktop/fleet-agent" dashboard --relay https://example.test/mcp --print)" = "https://example.test/admin"
 XDG_DATA_HOME="$desktop" "$RELAY" install
 
 echo "== plain relay =="
@@ -615,6 +632,7 @@ fi
 cat > "$RUN/Caddyfile" <<'EOF'
 {
 	auto_https disable_redirects
+	skip_install_trust
 }
 localhost:8443 {
 	tls internal
@@ -626,8 +644,9 @@ chatgpt.example:8444 {
 }
 EOF
 # Caddy ignores tmux's SIGHUP. Keep it as a child so cleanup sends SIGTERM.
-"$RUN/bin/caddy" run --config "$RUN/Caddyfile" > "$LOG/caddy.log" 2>&1 &
-CA=${XDG_DATA_HOME:-$HOME/.local/share}/caddy/pki/authorities/local/root.crt
+XDG_DATA_HOME="$RUN/caddy-data" XDG_CONFIG_HOME="$RUN/caddy-config" \
+  "$RUN/bin/caddy" run --config "$RUN/Caddyfile" > "$LOG/caddy.log" 2>&1 &
+CA=$RUN/caddy-data/caddy/pki/authorities/local/root.crt
 ready=0
 for _ in $(seq 1 40); do
   if [[ -f "$CA" ]] && curl -fsS --cacert "$CA" https://localhost:8443/healthz >/dev/null 2>&1; then

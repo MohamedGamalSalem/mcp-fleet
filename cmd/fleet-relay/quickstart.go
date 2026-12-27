@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/agent"
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/desktop"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/oauth"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/relay"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/sandbox"
@@ -166,28 +166,6 @@ type quickstartOptions struct {
 	out          io.Writer
 }
 
-// Only called with the server's own loopback URL or the configured directory.
-// No shell or browser-supplied argument. Never put an owner code in a URL.
-func openDesktop(target string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("/usr/bin/open", target)
-	case "windows":
-		cmd = exec.Command("explorer.exe", target)
-	default:
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return errors.New("no desktop session")
-		}
-		cmd = exec.Command("xdg-open", target)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	go func() { _ = cmd.Wait() }()
-	return nil
-}
-
 func runQuickstart(ctx context.Context, listener net.Listener, opts quickstartOptions) error {
 	origin := "http://" + listener.Addr().String()
 	root, dir, err := quickstartPaths(opts.base, opts.root)
@@ -224,7 +202,7 @@ func runQuickstart(ctx context.Context, listener net.Listener, opts quickstartOp
 			if err != nil || !info.IsDir() {
 				return errors.New("shared folder is unavailable")
 			}
-			return openDesktop(root)
+			return desktop.Open(root)
 		}
 	}
 	server, err := relay.NewQuickstart(st, log, workspace)
@@ -296,7 +274,7 @@ func runQuickstart(ctx context.Context, listener net.Listener, opts quickstartOp
 		}
 		fmt.Fprintf(out, "One-time code (15 min): %s\n", code)
 		if opts.open {
-			if err := openDesktop(origin + "/admin"); err != nil {
+			if err := desktop.Open(origin + "/admin"); err != nil {
 				fmt.Fprintf(out, "Open %s/admin in your browser to continue.\n", origin)
 			}
 			opts.open = false

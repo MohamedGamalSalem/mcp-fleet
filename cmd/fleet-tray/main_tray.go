@@ -85,7 +85,7 @@ func onReady() {
 			_ = cmd.Start()
 		case <-dash.ClickedCh:
 			if cfg, err := agent.LoadConfig(path); err == nil {
-				_ = openURL(DashboardURL(cfg.RelayURL))
+				_ = openDashboard(cfg.RelayURL)
 			}
 		case <-quit.ClickedCh:
 			systray.Quit()

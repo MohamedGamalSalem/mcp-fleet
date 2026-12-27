@@ -36,8 +36,20 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		s.serveAdminAsset(w, r, "admin.css", "text/css")
 		return
 	}
+	if r.URL.Path == "/admin/static/copy.js" && (s.quickstart != nil || s.passkeyOrigin() != "") {
+		s.serveAdminAsset(w, r, "copy.js", "text/javascript")
+		return
+	}
 	if s.quickstart != nil && r.URL.Path == "/admin/static/workspace.js" {
 		s.serveAdminAsset(w, r, "workspace.js", "text/javascript")
+		return
+	}
+	if r.URL.Path == "/admin/static/passkeys.js" && s.passkeyOrigin() != "" {
+		s.serveAdminAsset(w, r, "passkeys.js", "text/javascript")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/admin/passkeys/") && r.URL.Path != "/admin/passkeys/remove" {
+		s.passkeyAPI(w, r)
 		return
 	}
 	if r.URL.Path == "/admin/login" && r.Method == http.MethodPost {
@@ -81,6 +93,8 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/admin", "/admin/":
 		s.renderDevices(w, r, sess, "")
+	case "/admin/passkeys":
+		s.renderPasskeys(w, r, sess)
 	case "/admin/clients":
 		s.renderClients(w, sess, "")
 	case "/admin/audit":
@@ -126,8 +140,7 @@ func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.Store.ConsumeApproval(r.FormValue("code")); err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.WriteHeader(http.StatusUnauthorized)
-		s.renderAdmin(w, "login", adminView{Error: "login rejected"})
+		s.renderAdmin(w, "login", adminView{Error: "That code was invalid, expired, or already used. Try a fresh code."})
 		return
 	}
 	raw, _, err := s.Store.CreateAdminSession(12 * time.Hour)
@@ -228,6 +241,8 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 		}
 		s.renderAdmin(w, "stopped", adminView{})
 		s.quickstart.Stop()
+	case "/admin/passkeys/remove":
+		s.removePasskey(w, r, sess)
 	case "/admin/logout":
 		_ = s.Store.DeleteAdminSession(sess.ID)
 		c := s.adminCookie(r, "")
@@ -300,6 +315,11 @@ func adminErr(err error) string {
 }
 
 type adminView struct {
+	Passkeys       bool
+	HasPasskey     bool
+	Fresh          bool
+	AtKeyLimit     bool
+	Keys           []passkeyView
 	Quickstart     *LocalWorkspace
 	ApprovedApps   int
 	Title          string
@@ -320,6 +340,7 @@ type adminView struct {
 	OfflineCount   int
 	AttentionCount int
 	SetupURL       string
+	DashboardURL   string
 	RefreshedAt    string
 	Pending        []pairPending
 }
@@ -870,10 +891,23 @@ func (s *Server) renderAudit(w http.ResponseWriter, r *http.Request, sess store.
 
 func (s *Server) renderAdmin(w http.ResponseWriter, name string, view adminView) {
 	view.Quickstart = s.quickstart
-	if s.quickstart != nil && view.LoggedIn && view.Kind == "devices" {
+	if origin := s.passkeyOrigin(); origin != "" {
+		view.Passkeys = true
+		if name == "login" || view.Kind == "devices" || (view.Kind == "pair" && !view.LoggedIn) {
+			view.HasPasskey, _ = s.Store.HasPasskey(origin)
+		}
+		if view.Kind == "pair" && !view.LoggedIn && view.HasPasskey {
+			name = "login"
+		}
+	}
+	if (s.quickstart != nil && view.LoggedIn && view.Kind == "devices") ||
+		(view.Passkeys && (name == "login" || view.Kind == "passkeys")) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if (name == "login" || (view.Kind == "pair" && !view.LoggedIn)) && view.Error != "" {
+		w.WriteHeader(http.StatusUnauthorized)
+	}
 	if err := adminTemplates.ExecuteTemplate(w, name, view); err != nil {
 		s.Log.Error("admin template", "error", err)
 	}
