@@ -4,7 +4,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -31,10 +31,17 @@ func main() {
 	caFile := flag.String("ca", "", "PEM file for the relay and callback CA")
 	callback := flag.String("callback", "", "https redirect URI on another origin")
 	listen := flag.String("listen", "127.0.0.1:9099", "plain HTTP address Caddy proxies the callback to")
-	approval := flag.String("approval", "", "one-time approval code")
+	approval := flag.String("approval", "", "one-time approval code or - for stdin")
 	machine := flag.String("machine", "laptop", "machine to grant read on")
 	tokenFile := flag.String("token-file", "", "write the access token here before refresh")
 	flag.Parse()
+	if *approval == "-" {
+		line, err := io.ReadAll(io.LimitReader(os.Stdin, 1024))
+		if err != nil {
+			fatal(fmt.Errorf("reading approval from stdin"))
+		}
+		*approval = strings.TrimSpace(string(line))
+	}
 	if *relay == "" || *caFile == "" || *callback == "" || *approval == "" {
 		fmt.Fprintln(os.Stderr, "relay, ca, callback, and approval are required")
 		os.Exit(2)
@@ -105,7 +112,7 @@ func main() {
 	}
 	regRes.Body.Close()
 	if regRes.StatusCode != http.StatusCreated {
-		fatal(fmt.Errorf("register %d %v", regRes.StatusCode, reg))
+		fatal(fmt.Errorf("register %d", regRes.StatusCode))
 	}
 	clientID, _ := reg["client_id"].(string)
 	verifier := randomVerifier()
@@ -120,12 +127,12 @@ func main() {
 		"state":                 {"web"},
 	}
 	authURL := asm.AuthorizationEndpoint + "?" + q.Encode()
-	query, err := approveInBrowser(authURL, *approval, *machine, codeCh)
+	query, err := approveInBrowser(authURL, *approval, *machine, *caFile, codeCh)
 	if err != nil {
 		fatal(err)
 	}
 	if query.Get("state") != "web" || query.Get("iss") == "" || query.Get("code") == "" {
-		fatal(fmt.Errorf("callback query %s", query.Encode()))
+		fatal(fmt.Errorf("invalid callback parameters"))
 	}
 	tok, err := token(client, asm.TokenEndpoint, url.Values{
 		"grant_type":    {"authorization_code"},
@@ -161,7 +168,7 @@ func main() {
 		fatal(err)
 	}
 	if rotated["refresh_token"] == refresh || rotated["access_token"] == "" {
-		fatal(fmt.Errorf("refresh did not rotate: %v", rotated))
+		fatal(fmt.Errorf("refresh did not rotate"))
 	}
 	rev, err := client.PostForm(strings.TrimRight(*relay, "/")+"/revoke", url.Values{
 		"token":     {rotated["refresh_token"].(string)},
@@ -180,10 +187,29 @@ func main() {
 	fmt.Println("fake-web-client ok")
 }
 
-func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Values) (url.Values, error) {
+func approveInBrowser(authURL, approval, machine, caFile string, codeCh <-chan url.Values) (url.Values, error) {
+	// Trust the local Caddy CA only in a disposable Linux Chromium home.
+	// Releases of Chromium use either the legacy or the XDG NSS location.
+	home, err := os.MkdirTemp("", "fleet-connector-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(home)
+	for _, dir := range []string{".pki/nssdb", ".local/share/pki/nssdb"} {
+		db := filepath.Join(home, dir)
+		if err = os.MkdirAll(db, 0700); err != nil {
+			return nil, err
+		}
+		if err = exec.Command("certutil", "-N", "-d", "sql:"+db, "--empty-password").Run(); err != nil {
+			return nil, fmt.Errorf("create test NSS database: %w", err)
+		}
+		if err = exec.Command("certutil", "-A", "-d", "sql:"+db, "-n", "Fleet test CA", "-t", "C,,", "-i", caFile).Run(); err != nil {
+			return nil, fmt.Errorf("trust test CA: %w", err)
+		}
+	}
 	var last error
 	for attempt := 1; attempt <= 2; attempt++ {
-		query, err := approveOnce(authURL, approval, machine, codeCh)
+		query, err := approveOnce(authURL, approval, machine, home, codeCh)
 		if err == nil {
 			return query, nil
 		}
@@ -197,29 +223,17 @@ func approveInBrowser(authURL, approval, machine string, codeCh <-chan url.Value
 	return nil, last
 }
 
-func approveOnce(authURL, approval, machine string, codeCh <-chan url.Values) (query url.Values, err error) {
-	var chromeLog bytes.Buffer
-	defer func() {
-		if err != nil && chromeLog.Len() > 0 {
-			text := chromeLog.String()
-			if len(text) > 2000 {
-				text = text[len(text)-2000:]
-			}
-			err = fmt.Errorf("%w\n%s", err, text)
-		}
-	}()
+func approveOnce(authURL, approval, machine, home string, codeCh <-chan url.Values) (url.Values, error) {
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
+		chromedp.Env("HOME="+home, "XDG_DATA_HOME="+filepath.Join(home, ".local/share"), "XDG_CONFIG_HOME="+filepath.Join(home, ".config")),
 		chromedp.Flag("headless", true),
 		// Resolve the test callback only in this browser, without editing /etc/hosts.
 		chromedp.Flag("host-resolver-rules", "MAP chatgpt.example 127.0.0.1"),
 		// Both test servers are local, even on machines with an HTTPS proxy.
 		chromedp.Flag("no-proxy-server", true),
 		chromedp.Flag("disable-gpu", true),
-		chromedp.Flag("ignore-certificate-errors", true),
-		chromedp.Flag("no-sandbox", true),
 		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.WSURLReadTimeout(45*time.Second),
-		chromedp.CombinedOutput(&chromeLog),
 	)
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
@@ -293,7 +307,7 @@ func callTools(resource, access string, base *http.Client) error {
 	}
 	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "list_machines", Arguments: map[string]any{}})
 	if err != nil || res.IsError {
-		return fmt.Errorf("list_machines: %v %v", err, res)
+		return fmt.Errorf("list_machines failed: %v", err)
 	}
 	denied, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "run_command", Arguments: map[string]any{
 		"machine": "laptop", "command": "echo no",
@@ -302,7 +316,7 @@ func callTools(resource, access string, base *http.Client) error {
 		return err
 	}
 	if !denied.IsError || !strings.Contains(textOf(denied), "shell") {
-		return fmt.Errorf("shell was not denied: %s", textOf(denied))
+		return fmt.Errorf("shell was not denied")
 	}
 	return nil
 }
@@ -351,8 +365,7 @@ func getJSON(client *http.Client, raw string, dest any) error {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(res.Body)
-		return fmt.Errorf("GET %s %d %s", raw, res.StatusCode, b)
+		return fmt.Errorf("metadata request failed with status %d", res.StatusCode)
 	}
 	return json.NewDecoder(res.Body).Decode(dest)
 }
@@ -368,7 +381,7 @@ func token(client *http.Client, endpoint string, form url.Values) (map[string]an
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("token %d %v", res.StatusCode, out)
+		return nil, fmt.Errorf("token %d", res.StatusCode)
 	}
 	return out, nil
 }
@@ -421,16 +434,16 @@ func contains(list []string, want string) bool {
 func runInspector(resource, access, caFile string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "npx", "-y", "@modelcontextprotocol/inspector",
-		"--cli", resource, "--method", "tools/list", "--transport", "http",
-		"--header", "Authorization: Bearer "+access)
-	cmd.Env = append(os.Environ(), "NODE_EXTRA_CA_CERTS="+caFile)
-	out, err := cmd.CombinedOutput()
+	// Keep credentials out of npm's command arguments and debug log.
+	cmd := exec.CommandContext(ctx, "npx", "-y", "--package=@modelcontextprotocol/inspector@2.21.0", "--call",
+		`mcp-inspector --cli "$FLEET_TEST_RESOURCE" --method tools/list --transport http --header "Authorization: Bearer $FLEET_TEST_ACCESS"`)
+	cmd.Env = append(os.Environ(), "NODE_EXTRA_CA_CERTS="+caFile, "FLEET_TEST_RESOURCE="+resource, "FLEET_TEST_ACCESS="+access)
+	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, out)
+		return fmt.Errorf("inspector execution: %w", err)
 	}
 	if !strings.Contains(string(out), "list_machines") {
-		return fmt.Errorf("inspector output missing tools:\n%s", out)
+		return fmt.Errorf("inspector output missing tools")
 	}
 	fmt.Println("mcp inspector ok")
 	return nil

@@ -69,7 +69,7 @@ async function test(relay, dir) {
     execFileSync("certutil", ["-N", "-d", "sql:" + nss, "--empty-password"]);
     execFileSync("certutil", ["-A", "-d", "sql:" + nss, "-n", "Fleet test CA", "-t", "C,,", "-i", cert]);
   }
-  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true,
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true, chromiumSandbox:true,
     env: {...process.env, HOME:home, XDG_DATA_HOME:path.join(home, ".local/share"), XDG_CONFIG_HOME:path.join(home, ".config")}});
   const browserErrors = [];
   async function client(width, legacy = false) {

@@ -12,6 +12,9 @@ PROJECT_RUN=$(basename "$RUN" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/
 PROJECT="fleet-e2e-$PROJECT_RUN"
 [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid project name: $PROJECT" >&2; exit 1; }
 LOG=$RUN/logs
+# Keep npm's own diagnostics in this disposable test area. The two command
+# wrappers below pass the synthetic headers only to the test clients.
+export npm_config_logs_dir="$RUN/npm-logs"
 mkdir -p "$LOG" "$RUN/laptop" "$RUN/work" "$RUN/cfg" "$RUN/bin"
 compose() {
   $DOCKER compose --project-name "$PROJECT" \
@@ -301,8 +304,10 @@ import (
 func main() {
   ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
   defer cancel()
-  cmd := exec.Command("npx", "-y", "mcp-remote", os.Getenv("URL"), "--header", "Authorization: Bearer "+os.Getenv("TOKEN"))
-  cmd.Stderr = os.Stderr
+  // npm records its own arguments. Expand the disposable header only in
+  // the client command, after npm has parsed the fixed invocation.
+  cmd := exec.Command("npx", "-y", "--package=mcp-remote@0.20.0", "--call",
+    `mcp-remote "$URL" --header "Authorization: Bearer $TOKEN"`)
   c := mcp.NewClient(&mcp.Implementation{Name: "e2e", Version: "0"}, nil)
   s, err := c.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
   if err != nil { fmt.Fprintln(os.Stderr, err); os.Exit(1) }
@@ -666,13 +671,17 @@ grep -q 'enrollment code:' "$LOG/compose-enroll.txt"
 compose exec -T relay fleet-relay oauth code --db /data/fleet.db > "$LOG/compose-approval.txt"
 WEB_CODE=$(sed -n 's/^approval code: //p' "$LOG/compose-approval.txt")
 echo "== fake web connector =="
-(cd "$ROOT/scripts/fake-web-client" && go mod tidy && go run . \
+(cd "$ROOT/scripts/fake-web-client" && go mod verify && printf '%s\n' "$WEB_CODE" | go run . \
   --relay https://localhost:8443 \
   --ca "$CA" \
   --callback https://chatgpt.example:8444/callback \
   --listen 127.0.0.1:9099 \
-  --approval "$WEB_CODE" \
+  --approval - \
   --machine laptop)
 compose down -v
 DOCKER=""
+if [[ -d "$npm_config_logs_dir" ]] && grep -EqR '(flt_|frt_|fmc_|csrf_|adm_|tab_)[A-Za-z0-9_-]{16,}' "$npm_config_logs_dir"; then
+  echo "npm diagnostics contained a test credential" >&2
+  exit 1
+fi
 echo "e2e ok"
