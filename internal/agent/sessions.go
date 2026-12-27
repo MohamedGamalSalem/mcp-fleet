@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"os/exec"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -40,6 +41,10 @@ func NewSessions() *Sessions {
 
 // Start opens a terminal and runs spec.Command in it.
 func (s *Sessions) Start(spec protocol.SessionStart, cwd string, env []string, onEvent func(protocol.SessionEvent)) error {
+	return s.start(spec, cwd, env, onEvent, shellCommand(spec.Command))
+}
+
+func (s *Sessions) start(spec protocol.SessionStart, cwd string, env []string, onEvent func(protocol.SessionEvent), cmd *exec.Cmd) error {
 	if spec.ID == "" {
 		return errString("session id is required")
 	}
@@ -59,7 +64,6 @@ func (s *Sessions) Start(spec protocol.SessionStart, cwd string, env []string, o
 	if rows > 200 {
 		rows = 200
 	}
-	cmd := shellCommand(spec.Command)
 	cmd.Dir = cwd
 	cmd.Env = env
 	con, err := pty.Start(cmd, cols, rows)
@@ -120,6 +124,10 @@ func (s *Sessions) pump(sess *session, onEvent func(protocol.SessionEvent)) {
 	errMsg := ""
 	if waitErr != nil {
 		status = "failed"
+		actual := pty.ExitCode(waitErr)
+		if actual >= 0 {
+			code = &actual
+		}
 		errMsg = waitErr.Error()
 	} else {
 		zero := 0
@@ -313,6 +321,11 @@ func (b *byteBuf) append(p []byte) {
 }
 
 func (b *byteBuf) read(offset, limit int) ([]byte, int) {
+	data, next := b.raw(offset, limit)
+	return validUTF8(data), next
+}
+
+func (b *byteBuf) raw(offset, limit int) ([]byte, int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if offset < b.base {
@@ -327,7 +340,7 @@ func (b *byteBuf) read(offset, limit int) ([]byte, int) {
 		end = start + limit
 	}
 	out := append([]byte(nil), b.buf[start:end]...)
-	return validUTF8(out), b.base + end
+	return out, b.base + end
 }
 
 func validUTF8(b []byte) []byte {

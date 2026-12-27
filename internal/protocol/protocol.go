@@ -28,6 +28,7 @@ const (
 	TypeTransferReadResult  = "transfer_read_result"
 	TypeTransferWrite       = "transfer_write"
 	TypeTransferWriteResult = "transfer_write_result"
+	TypeOwnerTerminal       = "owner_terminal"
 	TypeSessionStart        = "session_start"
 	TypeSessionStartResult  = "session_start_result"
 	TypeSessionWrite        = "session_write"
@@ -66,15 +67,18 @@ type Message struct {
 
 // Hello is the first request an agent sends after the socket is up.
 type Hello struct {
-	Name     string `json:"name"`
-	Version  string `json:"version"`
-	OS       string `json:"os"`
-	Arch     string `json:"arch"`
-	Hostname string `json:"hostname"`
+	Name              string `json:"name"`
+	Version           string `json:"version"`
+	OS                string `json:"os"`
+	Arch              string `json:"arch"`
+	Hostname          string `json:"hostname"`
+	ReadOnly          bool   `json:"read_only,omitempty"`
+	DashboardTerminal bool   `json:"dashboard_terminal,omitempty"`
 }
 
 // Welcome is the relay's reply to Hello.
 type Welcome struct {
+	DashboardTerminal bool   `json:"dashboard_terminal,omitempty"`
 	OK                bool   `json:"ok"`
 	Error             string `json:"error,omitempty"`
 	HeartbeatInterval int    `json:"heartbeat_interval_sec"`

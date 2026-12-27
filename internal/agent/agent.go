@@ -45,6 +45,11 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	if cfg.DashboardTerminal {
+		if err := cfg.terminalPolicy(); err != nil {
+			return nil, err
+		}
+	}
 	if len(cfg.AllowedRoots) == 0 {
 		return nil, errors.New("no allowed roots configured")
 	}
@@ -118,7 +123,7 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.ReadOnly {
+	if cfg.ReadOnly || cfg.DashboardTerminal {
 		if client == nil {
 			client = &http.Client{}
 		}
@@ -179,7 +184,11 @@ func (a *Agent) session(ctx context.Context) error {
 	a.exec.Approver = a.Approver
 	a.exec.RequireApproval = a.Config.RequireApproval
 	header := http.Header{"Authorization": []string{"Bearer " + a.Config.Credential}}
-	sess, err := peer.DialClient(ctx, wsURL, header, a.handle, a.httpClient)
+	var terminal terminalConnection
+	defer terminal.close()
+	sess, err := peer.DialClient(ctx, wsURL, header, func(ctx context.Context, msg protocol.Message) protocol.Message {
+		return a.dispatch(ctx, &terminal, msg)
+	}, a.httpClient)
 	if err != nil {
 		return err
 	}
@@ -207,6 +216,7 @@ func (a *Agent) session(ctx context.Context) error {
 	go func() {
 		select {
 		case <-ctx.Done():
+			terminal.close()
 			if a.exec.Browser != nil {
 				_ = a.exec.Browser.Close()
 			}
@@ -219,11 +229,13 @@ func (a *Agent) session(ctx context.Context) error {
 
 	host, _ := os.Hostname()
 	resp, err := sess.Request(ctx, protocol.TypeHello, protocol.Hello{
-		Name:     a.Config.Name,
-		Version:  version.Version,
-		OS:       runtime.GOOS,
-		Arch:     runtime.GOARCH,
-		Hostname: host,
+		Name:              a.Config.Name,
+		Version:           version.Version,
+		OS:                runtime.GOOS,
+		Arch:              runtime.GOARCH,
+		Hostname:          host,
+		ReadOnly:          a.Config.ReadOnly,
+		DashboardTerminal: a.Config.DashboardTerminal,
 	})
 	if err != nil {
 		sess.Close()
@@ -239,6 +251,10 @@ func (a *Agent) session(ctx context.Context) error {
 			return fmt.Errorf("relay rejected hello: %s", welcome.Error)
 		}
 		return errors.New("relay rejected hello")
+	}
+	terminal.allowed.Store(a.Config.DashboardTerminal && welcome.DashboardTerminal)
+	if a.Config.DashboardTerminal && !welcome.DashboardTerminal {
+		a.Log.Warn("dashboard terminal remains off. Check the relay version, direct HTTPS connection and private --allow list.")
 	}
 	a.Log.Info("agent connected", "name", a.Config.Name)
 	a.readyOnce.Do(func() { close(a.ready) })

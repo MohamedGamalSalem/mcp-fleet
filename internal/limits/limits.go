@@ -28,6 +28,12 @@ const (
 	MaxSyncCommandTimeout = 10 * time.Minute
 	MaxJobTimeout         = 24 * time.Hour
 
+	TerminalInput      = 8 << 10
+	TerminalRead       = 64 << 10
+	TerminalLifetime   = 15 * time.Minute
+	TerminalIdle       = 2 * time.Minute
+	TerminalDisconnect = 20 * time.Second
+
 	HeartbeatInterval = 15 * time.Second
 	HeartbeatTimeout  = 45 * time.Second
 )

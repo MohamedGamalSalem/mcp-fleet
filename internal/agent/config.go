@@ -36,6 +36,9 @@ type Config struct {
 	ComputerUse bool `json:"computer_use,omitempty"`
 	// ReportSystem enables non-identifying system telemetry on heartbeats.
 	ReportSystem bool `json:"report_system,omitempty"`
+	// DashboardTerminal requires a local, explicit --dashboard-terminal for
+	// each run. Neither a pairing response nor a config edit can turn it on.
+	DashboardTerminal bool `json:"-"`
 	// StatusPath is where the process writes connection status for the tray.
 	// It is not stored in the config file.
 	StatusPath string `json:"-"`

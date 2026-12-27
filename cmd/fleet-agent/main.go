@@ -84,7 +84,7 @@ Usage:
   fleet-agent dashboard [--config PATH | --relay URL] [--print]
   fleet-agent join [--config PATH]
   fleet-agent enroll --relay URL --name NAME --root DIR [--run] [--read-only] [--report-system] [--code CODE] [--root DIR] [--config PATH] [--browser-origin ORIGIN] [--computer-use] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
-  fleet-agent run [--config PATH] [--report-system] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]
+  fleet-agent run [--config PATH] [--dashboard-terminal] [--report-system] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]
   fleet-agent doctor [--config PATH]
   fleet-agent report-system on|off [--config PATH]
   fleet-agent service install|uninstall|start|stop|restart|status [--config PATH]
@@ -101,6 +101,9 @@ restarts after a crash. print-service only writes the unit text.
 join guides you through sharing one folder read-only with a trusted relay.
 Without --code, enroll prints a one-time pairing code and waits for approval.
 Add --run to start immediately after pairing. Use doctor to check setup.
+--dashboard-terminal allows a verified owner to start an interactive shell
+as this user for this run only. It requires a private HTTPS relay and a
+writable, non-elevated agent without approval mode or Docker sandboxing.
 System reporting is opt-in. Clients with read access can see reported metrics.
 `, version.Version)
 }
@@ -285,6 +288,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	config := fs.String("config", "", "config path")
 	approval := fs.Bool("approval", false, "require approval even if the config says otherwise")
+	terminal := fs.Bool("dashboard-terminal", false, "allow the passkey owner to open a shell as this user for this run")
 	report := fs.Bool("report-system", false, "share system health with read clients for this run")
 	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
 	var browserOrigins stringList
@@ -306,6 +310,7 @@ func run(args []string) error {
 		return err
 	}
 	cfg.StatusPath = agent.StatusFile(path)
+	cfg.DashboardTerminal = *terminal
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "report-system" {
 			cfg.ReportSystem = *report
@@ -332,6 +337,9 @@ func run(args []string) error {
 	ag, err := agent.New(cfg, log)
 	if err != nil {
 		return err
+	}
+	if cfg.DashboardTerminal {
+		log.Warn("dashboard terminal enabled for this run. The relay owner can reach everything this OS user can access, including files outside shared folders.")
 	}
 	if cfg.ReadOnly {
 		log.Info("read-only mode: file listing, reading and search only")
