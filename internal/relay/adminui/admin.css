@@ -826,7 +826,7 @@ body > header nav:has(a[href*="view=terminal"]) { flex-wrap: wrap; }
   height: clamp(278px, 49vh, 620px); height: clamp(278px, 49dvh, 620px);
   padding: 16px 18px; overflow: hidden;
 }
-#terminal-stage:focus-within { box-shadow: inset 0 0 0 2px #fba06b; }
+#terminal-stage:focus-within { outline: 2px solid #fba06b; outline-offset: -2px; }
 #terminal-stage { overflow-wrap: normal; text-rendering: auto; line-height: normal; }
 #terminal-stage .xterm { height: 100%; }
 #terminal-stage .xterm-helper-textarea { outline: none; }

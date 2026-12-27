@@ -12,7 +12,7 @@ const status = byId("terminal-status");
 const feedback = byId("terminal-feedback");
 const remaining = byId("terminal-time");
 const encoder = new TextEncoder();
-const hint = "Shift+Tab moves focus to End session.";
+const hint = "Shift+Tab for End session · Ctrl+Shift+↓ for terminal keys";
 const chunk = 8192;
 let current = null;
 let verifying = null;
@@ -207,10 +207,17 @@ function start(grant) {
   term.loadAddon(session.fit);
   term.open(stage);
   term.textarea.setAttribute("aria-label", "Terminal input for " + device.selectedOptions[0].dataset.name);
+  term.textarea.setAttribute("aria-describedby", "terminal-feedback");
+  term.textarea.setAttribute("aria-keyshortcuts", "Shift+Tab Control+Shift+ArrowDown");
   term.textarea.setAttribute("autocomplete", "off");
   term.textarea.setAttribute("autocapitalize", "off");
   term.textarea.setAttribute("spellcheck", "false");
   term.attachCustomKeyEventHandler(event => {
+    if (event.type === "keydown" && event.ctrlKey && event.shiftKey && event.key === "ArrowDown") {
+      event.preventDefault();
+      keys.querySelector("button").focus();
+      return false;
+    }
     if (event.type === "keydown" && event.key === "Tab" && event.shiftKey) {
       event.preventDefault();
       stop.focus();

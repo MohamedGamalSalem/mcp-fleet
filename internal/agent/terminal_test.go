@@ -235,3 +235,61 @@ func TestTerminalByteOffsetsPreserveSplitCharacters(t *testing.T) {
 		t.Fatal("split UTF-8 corrupted")
 	}
 }
+
+func TestOwnerTerminalNativeDisconnectAndIsolation(t *testing.T) {
+	// Exercise the native table directly on every OS, even on CI machines whose
+	// elevated account must refuse the network-facing opt-in. No socket is open.
+	root := t.TempDir()
+	a, err := New(Config{AllowedRoots: []string{root}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := protocol.TerminalRequest{ID: "temporary", Op: "open", Cols: 80, Rows: 24}
+	var first, second terminalConnection
+	defer first.close()
+	defer second.close()
+	if !first.open(root, open).OK {
+		t.Fatal("first console")
+	}
+	if len(a.exec.Sessions.Snapshot()) != 0 {
+		t.Fatal("owner console in reconnect snapshot")
+	}
+	for _, rpc := range []string{protocol.TypeSessionRead, protocol.TypeSessionWrite, protocol.TypeSessionKill} {
+		msg := protocol.Message{Type: rpc, Payload: protocol.Encode(protocol.SessionWrite{ID: open.ID, Data: "exit\r"})}
+		if protocol.Failed(a.dispatch(t.Context(), &first, msg).Payload) == nil {
+			t.Fatalf("client %s reached owner console", rpc)
+		}
+	}
+	poll := protocol.TerminalRequest{ID: open.ID, Op: "poll"}
+	if !first.poll(poll).OK || second.poll(poll).OK {
+		t.Fatal("wrong connection")
+	}
+	first.close()
+	if first.poll(poll).OK || first.open(root, open).OK || second.poll(poll).OK {
+		t.Fatal("reconnect retained a shell")
+	}
+	open.ID = "fresh"
+	if !second.open(root, open).OK {
+		t.Fatal("new connection could not open its own shell")
+	}
+	second.mu.Lock()
+	sess := second.active
+	sess.lastSeen = time.Now().Add(-limits.TerminalDisconnect)
+	second.mu.Unlock()
+	if second.poll(protocol.TerminalRequest{ID: open.ID, Op: "poll"}).OK {
+		t.Fatal("expired console revived by poll")
+	}
+	select {
+	case <-sess.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("independent agent watchdog did not run")
+	}
+	sess.sessions.mu.Lock()
+	done := sess.sessions.all[open.ID].done
+	sess.sessions.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("orphan process after expiry")
+	}
+}

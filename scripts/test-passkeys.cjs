@@ -10,6 +10,7 @@ const path = require("node:path");
 const { setTimeout: wait } = require("node:timers/promises");
 const tls = require("node:tls");
 const { chromium } = require("playwright-core");
+const testTerminal = process.argv[3] ? require("./test-terminal.cjs") : null;
 
 async function test(relay, dir) {
   const listener = net.createServer();
@@ -25,10 +26,11 @@ async function test(relay, dir) {
     "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert], {stdio: "ignore"});
 
   let server;
+  const relayLogs = [];
   async function start() {
     server = spawn(relay, ["serve", "--listen", "127.0.0.1:" + port, "--public-url", origin,
       "--tls-cert", cert, "--tls-key", key, "--allow", "127.0.0.1", "--db", db], {stdio: ["ignore", "ignore", "pipe"]});
-    server.stderr.resume();
+    server.stderr.on("data", chunk => relayLogs.push(chunk));
     const ca = fs.readFileSync(cert);
     for (let i = 0; i < 100 && server.exitCode === null; i++) {
       const socket = tls.connect({host: "127.0.0.1", servername: "localhost", port, ca});
@@ -175,7 +177,7 @@ async function test(relay, dir) {
     console.log("PASS relay restart, new browser with synced test passkey, legacy WebAuthn JSON, mobile layout");
 
     if (process.argv[3]) {
-      await require("./test-terminal.cjs")({relay, agent:path.resolve(process.argv[3]), dir, db, cert, origin, first, second, fits});
+      await testTerminal({relay, agent:path.resolve(process.argv[3]), dir, db, cert, origin, first, second, fits, relayLogs});
     }
 
     await second.page.getByText("Remove", {exact:true}).click();
@@ -193,9 +195,12 @@ async function test(relay, dir) {
     assert.deepEqual(browserErrors, []);
     console.log("PASS lost-key removal, all browsers signed out, owner code recovery");
   } finally {
-    if (process.argv[3]) await require("./test-terminal.cjs").stop();
-    await stop();
-    await browser.close();
+    try {
+      if (testTerminal) await testTerminal.stop();
+    } finally {
+      await stop();
+      await browser.close();
+    }
   }
 }
 

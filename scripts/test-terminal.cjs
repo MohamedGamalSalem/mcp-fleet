@@ -14,8 +14,13 @@ async function stop(child) {
   child.kill();
   await exit;
 }
-module.exports = async ({relay, agent, dir, db, cert, origin, first, second, fits}) => {
+module.exports = async ({relay, agent, dir, db, cert, origin, first, second, fits, relayLogs}) => {
   const {page, context, cdp, authenticatorId} = first;
+  const logs = [];
+  const violations = [];
+  page.on("console", message => {
+    if (/content security policy/i.test(message.text())) violations.push("blocked resource");
+  });
   const url = origin + "/admin?view=terminal";
   const root = path.join(dir, "workspace");
   fs.mkdirSync(root);
@@ -34,7 +39,8 @@ module.exports = async ({relay, agent, dir, db, cert, origin, first, second, fit
   function run(config, enabled) {
     const args = ["run","--config",config];
     if (enabled) args.push("--dashboard-terminal");
-    const child = spawn(agent, args, {stdio:"ignore"});
+    const child = spawn(agent, args, {stdio:["ignore","ignore","pipe"]});
+    child.stderr.on("data", chunk => logs.push(chunk));
     agents.push(child);
     return child;
   }
@@ -98,9 +104,18 @@ module.exports = async ({relay, agent, dir, db, cert, origin, first, second, fit
   await fits(page,"terminal-live");
   assert.equal(await page.locator("#terminal-device").isDisabled(), true);
   assert.equal(await page.evaluate(() => location.search.includes("ticket") || !!localStorage.length || !!sessionStorage.length), false);
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  assert(await page.getByRole("button",{name:"Ctrl+C"}).evaluate(node => document.activeElement === node));
+  await page.locator(".xterm").click();
   await page.keyboard.press("Shift+Tab");
   assert(await stopButton.evaluate(node => document.activeElement === node));
   await page.locator(".xterm").click();
+  await type("sleep 30");
+  await page.waitForFunction(() => document.querySelector(".xterm-rows").textContent.includes("sleep 30"));
+  await page.getByRole("button",{name:"Ctrl+C"}).click();
+  await type("printf 'interrupted\\n' > activity.txt");
+  for (let i=0; i<30 && !fs.existsSync(path.join(root,"activity.txt")); i++) await wait(100);
+  assert.equal(fs.readFileSync(path.join(root,"activity.txt"),"utf8").trim(),"interrupted");
   await context.setOffline(true);
   await page.locator('[data-state="waiting"]').waitFor();
   await context.setOffline(false);
@@ -148,6 +163,14 @@ module.exports = async ({relay, agent, dir, db, cert, origin, first, second, fit
   await connected();
   assert(!fs.existsSync(path.join(alternate, "check.txt")));
   console.log("PASS exact machine selection, terminal logout, device shortcut and fresh sign-in");
+  const audit = execFileSync(relay, ["audit","list","--db",db],{encoding:"utf8"});
+  for (const event of ["open","exit","stop","rejected"]) assert(audit.includes("tool=terminal_" + event));
+  const diagnostics = audit + Buffer.concat(logs).toString() + Buffer.concat(relayLogs).toString();
+  for (const secret of ["Paper Atlas","check.txt","activity.txt","cat README.md","tab_","adm_","csrf_","fmc_"]) {
+    assert(!diagnostics.includes(secret), "sensitive content in logs or audit");
+  }
+  assert.deepEqual(violations, []);
+  console.log("PASS shell interrupt, lifecycle audit, no input, output or tokens in logs, no CSP exceptions");
   // The parent removes the passkey from the other browser while this shell is live.
   await second.page.getByRole("heading",{name:"Passkeys",exact:true}).waitFor();
 };
