@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -438,7 +439,13 @@ module.exports = {
 	}
 	defer b.Close()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// This deadline covers launching Node and all six actions. A cold
+	// Windows CI worker can spend more than 15 seconds in startup alone.
+	timeout := 15 * time.Second
+	if runtime.GOOS == "windows" {
+		timeout = time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	// 1. Allowed goto succeeds.
