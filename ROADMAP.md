@@ -32,6 +32,7 @@
 
 - [Fleet Dashboard](docs/relay.md#sign-in-with-a-passkey) opens the connected relay from a desktop shortcut or `fleet-agent dashboard`.
 - Passkeys support owner sign-in on a standalone HTTPS relay. The owner can remove a lost passkey and end every dashboard session. A one-time code remains available for recovery.
+- Source builds use Go 1.26.12 or newer, including current standard-library security fixes. Desktop downloads include the compiled programs.
 
 ## Next
 

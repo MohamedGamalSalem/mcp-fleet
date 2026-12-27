@@ -29,7 +29,7 @@ Notes for anyone changing this repository, including coding agents.
 
 ## Build and test
 
-Building from source requires Go 1.25 or newer. Only the optional tray needs cgo. Desktop downloads run without Go.
+Building from source requires Go 1.26.12 or newer. Only the optional tray needs cgo. Desktop downloads run without Go.
 
 ```bash
 go test ./...

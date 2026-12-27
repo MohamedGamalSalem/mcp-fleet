@@ -150,7 +150,7 @@ Both version commands print `0.6.1`. Run `export PATH="$HOME/.local/bin:$PATH"` 
 
 ## Build the source
 
-Choose this section only if you did not install a release. Build the relay and agent from a source checkout. Go 1.25 or newer is required, and these two binaries do not need cgo.
+Choose this section only if you did not install a release. Build the relay and agent from a source checkout. Go 1.26.12 or newer is required, and these two binaries do not need cgo.
 
 ```bash
 cd /path/to/mcp-fleet

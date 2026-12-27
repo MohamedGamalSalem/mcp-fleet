@@ -284,7 +284,7 @@ Do not place owner credentials, the relay database, TLS private keys, or unrelat
 
 ## Contributing
 
-The relay and agent require Go 1.25 or newer. Both build with cgo disabled.
+The relay and agent require Go 1.26.12 or newer. Both build with cgo disabled.
 
 ```bash
 go test ./...

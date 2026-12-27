@@ -15,7 +15,7 @@ These checks used a Linux x86-64 workspace, disposable databases, local HTTPS an
 
 ## Reproduce
 
-Use the repository root on Linux with Go, Node.js, npm, Chrome or Chromium, OpenSSL, tmux, Docker Compose and GoReleaser. The script installs its browser test library in a temporary directory if needed. Set `CHROME_BIN` to the browser executable if it is outside your path.
+Use the repository root on Linux with Go 1.26.12 or newer, Node.js, npm, Chrome or Chromium, OpenSSL, tmux, Docker Compose and GoReleaser. The script installs its browser test library in a temporary directory if needed. Set `CHROME_BIN` to the browser executable if it is outside your path.
 
 ```sh
 go mod verify
