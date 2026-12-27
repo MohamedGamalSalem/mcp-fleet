@@ -3,20 +3,12 @@ package oauth
 import "testing"
 
 func TestKnownAndDefaultCaps(t *testing.T) {
-	for _, cap := range []string{CapRead, CapWrite, CapShell, CapGit, CapTransfer} {
+	for _, cap := range KnownCaps {
 		if !KnownCap(cap) {
 			t.Fatalf("KnownCap(%q) = false", cap)
 		}
-		if !DefaultCheckedCap(cap) {
-			t.Fatalf("DefaultCheckedCap(%q) = false, want true", cap)
-		}
-	}
-	for _, cap := range []string{CapBrowser, CapComputer} {
-		if !KnownCap(cap) {
-			t.Fatalf("KnownCap(%q) = false", cap)
-		}
-		if DefaultCheckedCap(cap) {
-			t.Fatalf("DefaultCheckedCap(%q) = true, want false", cap)
+		if DefaultCheckedCap(cap) != (cap == CapRead) {
+			t.Fatalf("only read should start checked, got unexpected default for %q", cap)
 		}
 	}
 	if KnownCap("unknown") || DefaultCheckedCap("unknown") {

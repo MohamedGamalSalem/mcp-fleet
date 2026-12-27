@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -25,8 +26,23 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "join":
+		if err := join(os.Args[2:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "enroll":
-		if err := enroll(os.Args[2:]); err != nil {
+		if err := enroll(os.Args[2:]); err != nil && !errors.Is(err, context.Canceled) {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "doctor":
+		if err := doctor(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "report-system":
+		if err := reportSystem(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -59,8 +75,11 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet agent %s
 
 Usage:
-  fleet-agent enroll --relay URL --name NAME --root DIR [--code CODE] [--root DIR] [--config PATH] [--browser-origin ORIGIN] [--computer-use] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
-  fleet-agent run [--config PATH] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]
+  fleet-agent join [--config PATH]
+  fleet-agent enroll --relay URL --name NAME --root DIR [--run] [--read-only] [--report-system] [--code CODE] [--root DIR] [--config PATH] [--browser-origin ORIGIN] [--computer-use] [--docker-sandbox] [--docker-image IMAGE] [--docker-network NAME] [--tls-cert file --tls-key file] [--tls-ca file]
+  fleet-agent run [--config PATH] [--report-system] [--approval] [--no-keep-awake] [--browser-origin ORIGIN] [--computer-use]
+  fleet-agent doctor [--config PATH]
+  fleet-agent report-system on|off [--config PATH]
   fleet-agent service install|uninstall|start|stop|restart|status [--config PATH]
   fleet-agent print-service systemd|launchd|task [--config PATH]
 
@@ -72,13 +91,16 @@ security section.
 service install writes a user unit and loads it. It starts at login and
 restarts after a crash. print-service only writes the unit text.
 --no-keep-awake lets the machine sleep while a job or command runs.
+join guides you through sharing one folder read-only with a trusted relay.
 Without --code, enroll prints a one-time pairing code and waits for approval.
+Add --run to start immediately after pairing. Use doctor to check setup.
+System reporting is opt-in. Clients with read access can see reported metrics.
 `, version.Version)
 }
 
 func configPath(flagValue string) (string, error) {
 	if flagValue != "" {
-		return flagValue, nil
+		return filepath.Abs(flagValue)
 	}
 	return agent.DefaultConfigPath()
 }
@@ -94,6 +116,9 @@ func (s *stringList) Set(v string) error {
 
 func enroll(args []string) error {
 	fs := flag.NewFlagSet("enroll", flag.ContinueOnError)
+	start := fs.Bool("run", false, "start the agent in the foreground after enrollment")
+	readOnly := fs.Bool("read-only", false, "only allow listing, reading and searching files on this device")
+	report := fs.Bool("report-system", false, "share system health with clients that have read access")
 	relay := fs.String("relay", "", "relay base URL, for example http://127.0.0.1:8787")
 	code := fs.String("code", "", "one-time enrollment code")
 	name := fs.String("name", "", "machine name, must match the code")
@@ -132,39 +157,49 @@ func enroll(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
-	httpClient, err := (agent.Config{TLSCert: *tlsCert, TLSKey: *tlsKey, TLSCA: *tlsCA}).HTTPClient()
-	if err != nil {
+	guided := *start || *readOnly
+	if guided {
+		if _, err := os.Lstat(path); err == nil {
+			return fmt.Errorf("config already exists at %q; use fleet-agent run with this config or choose another --config path", path)
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	check := checkRelayURL
+	if guided {
+		check = checkPrivateRelay
+	}
+	if err := check(*relay); err != nil {
 		return err
 	}
-	var id, cred string
-	if *code == "" {
-		var pairCode string
-		pairCode, cred, err = agent.BeginPair(ctx, *relay, *name, httpClient)
+	if *readOnly && (*computerUse || *dockerSandbox || len(browserOrigins) > 0) {
+		return errors.New("read-only devices do not use desktop, browser or shell tools")
+	}
+	// User services can start in a different working directory.
+	for i, root := range roots {
+		if root == "" {
+			return errors.New("--root must be a directory")
+		}
+		roots[i], err = filepath.Abs(root)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("pairing code: %s\n", pairCode)
-		fmt.Println("waiting for approval")
-		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-		defer cancel()
-		id, err = agent.WaitPair(waitCtx, *relay, pairCode, httpClient)
-		if err != nil {
-			return err
-		}
-	} else {
-		id, cred, err = agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
-		if err != nil {
-			return err
+	}
+	for _, file := range []*string{tlsCert, tlsKey, tlsCA} {
+		if *file != "" {
+			*file, err = filepath.Abs(*file)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	cfg := agent.Config{
 		RelayURL:        *relay,
 		Name:            *name,
-		MachineID:       id,
-		Credential:      cred,
+		ReadOnly:        *readOnly,
+		ReportSystem:    *report,
 		AllowedRoots:    []string(roots),
-		RequireApproval: *approval,
+		RequireApproval: *approval || *readOnly,
 		TLSCert:         *tlsCert,
 		TLSKey:          *tlsKey,
 		TLSCA:           *tlsCA,
@@ -178,10 +213,64 @@ func enroll(args []string) error {
 		off := false
 		cfg.KeepAwake = &off
 	}
-	if err := agent.SaveConfig(path, cfg); err != nil {
+	// Validate all local settings before consuming a single-use code.
+	if _, err := agent.New(cfg, nil); err != nil {
 		return err
 	}
-	fmt.Printf("enrolled %s\nconfig: %s\nNext: fleet-agent run --config %s\n", *name, path, path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if guided {
+		if err := checkConfigLocation(path, roots); err != nil {
+			return err
+		}
+	}
+	ctx := context.Background()
+	httpClient, err := cfg.HTTPClient()
+	if err != nil {
+		return err
+	}
+	if guided {
+		httpClient = noRedirects(httpClient)
+	}
+	var id, cred string
+	if *code == "" {
+		var pairCode string
+		pairCode, cred, err = agent.BeginPair(ctx, *relay, *name, httpClient)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("pairing code: %s\n", pairCode)
+		fmt.Printf("Open %s/admin/pair and approve %s within 10 minutes.\n", strings.TrimRight(*relay, "/"), *name)
+		waitCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		defer cancel()
+		id, err = agent.WaitPair(waitCtx, *relay, pairCode, httpClient)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errors.New("pairing timed out after 10 minutes. Start again to get a new code")
+		}
+		if err != nil {
+			return err
+		}
+	} else {
+		id, cred, err = agent.EnrollRemoteClient(ctx, *relay, *code, *name, httpClient)
+		if err != nil {
+			return err
+		}
+	}
+	cfg.MachineID, cfg.Credential = id, cred
+	save := agent.SaveConfig
+	if guided {
+		save = agent.SaveNewConfig
+	}
+	if err := save(path, cfg); err != nil {
+		return err
+	}
+	fmt.Printf("enrolled %s\nconfig: %s\n", *name, path)
+	if *start {
+		fmt.Println("Leave this window open to stay connected. Ctrl+C disconnects.")
+		return run([]string{"--config", path})
+	}
+	fmt.Printf("Next: fleet-agent run --config %q\n", path)
 	return nil
 }
 
@@ -189,6 +278,7 @@ func run(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	config := fs.String("config", "", "config path")
 	approval := fs.Bool("approval", false, "require approval even if the config says otherwise")
+	report := fs.Bool("report-system", false, "share system health with read clients for this run")
 	noKeep := fs.Bool("no-keep-awake", false, "allow the machine to sleep while jobs and commands run")
 	var browserOrigins stringList
 	fs.Var(&browserOrigins, "browser-origin", "allowed http/https origin for the browser tool (repeatable)")
@@ -209,6 +299,11 @@ func run(args []string) error {
 		return err
 	}
 	cfg.StatusPath = agent.StatusFile(path)
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "report-system" {
+			cfg.ReportSystem = *report
+		}
+	})
 	if *approval {
 		cfg.RequireApproval = true
 	}
@@ -231,7 +326,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
-	if cfg.RequireApproval {
+	if cfg.ReadOnly {
+		log.Info("read-only mode: file listing, reading and search only")
+	} else if cfg.RequireApproval {
 		ag.Approver = &agent.StdinApprover{In: os.Stdin, Out: os.Stderr}
 		log.Info("approval mode on; mutating tools wait for 'approve <id>' on stdin")
 	}

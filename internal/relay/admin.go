@@ -23,7 +23,7 @@ const adminCookie = "fleet_admin"
 
 const systemStatsStaleAfter = 45 * time.Second
 
-var adminTemplates = template.Must(template.ParseFS(adminUI, "adminui/admin.html"))
+var adminTemplates = template.Must(template.ParseFS(adminUI, "adminui/*.html"))
 
 func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -33,7 +33,11 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
 	if r.URL.Path == "/admin/static/admin.css" {
-		s.serveAdminCSS(w, r)
+		s.serveAdminAsset(w, r, "admin.css", "text/css")
+		return
+	}
+	if s.quickstart != nil && r.URL.Path == "/admin/static/workspace.js" {
+		s.serveAdminAsset(w, r, "workspace.js", "text/javascript")
 		return
 	}
 	if r.URL.Path == "/admin/login" && r.Method == http.MethodPost {
@@ -65,6 +69,15 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		s.renderAdmin(w, "login", adminView{})
 		return
 	}
+	if s.quickstart != nil && r.URL.Path == "/admin/workspace/status" {
+		approved, err := s.Store.ApprovedClients()
+		if err != nil {
+			http.Error(w, "cannot check app access", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"approved": len(approved), "online": s.Hub.Online("local")})
+		return
+	}
 	switch r.URL.Path {
 	case "/admin", "/admin/":
 		s.renderDevices(w, r, sess, "")
@@ -77,24 +90,24 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) serveAdminCSS(w http.ResponseWriter, r *http.Request) {
+func (s *Server) serveAdminAsset(w http.ResponseWriter, r *http.Request, name, mime string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	f, err := adminUI.Open("adminui/admin.css")
+	f, err := adminUI.Open("adminui/" + name)
 	if err != nil {
-		http.Error(w, "missing stylesheet", http.StatusInternalServerError)
+		http.Error(w, "missing asset", http.StatusInternalServerError)
 		return
 	}
 	defer f.Close()
 	rs, ok := f.(io.ReadSeeker)
 	if !ok {
-		http.Error(w, "missing stylesheet", http.StatusInternalServerError)
+		http.Error(w, "missing asset", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/css; charset=utf-8")
-	http.ServeContent(w, r, "admin.css", time.Time{}, rs)
+	w.Header().Set("Content-Type", mime+"; charset=utf-8")
+	http.ServeContent(w, r, name, time.Time{}, rs)
 }
 
 func (s *Server) adminLogin(w http.ResponseWriter, r *http.Request) {
@@ -198,6 +211,23 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 		}
 	}
 	switch r.URL.Path {
+	case "/admin/workspace/open":
+		if s.quickstart == nil || s.quickstart.OpenFolder == nil {
+			http.NotFound(w, r)
+			return
+		}
+		if err := s.quickstart.OpenFolder(); err != nil {
+			fail("Could not open the folder. Copy the folder path below into your file manager.")
+			return
+		}
+		http.Redirect(w, r, "/admin", http.StatusSeeOther)
+	case "/admin/workspace/stop":
+		if s.quickstart == nil || s.quickstart.Stop == nil {
+			http.NotFound(w, r)
+			return
+		}
+		s.renderAdmin(w, "stopped", adminView{})
+		s.quickstart.Stop()
 	case "/admin/logout":
 		_ = s.Store.DeleteAdminSession(sess.ID)
 		c := s.adminCookie(r, "")
@@ -270,6 +300,8 @@ func adminErr(err error) string {
 }
 
 type adminView struct {
+	Quickstart     *LocalWorkspace
+	ApprovedApps   int
 	Title          string
 	Kind           string
 	CSRF           string
@@ -337,6 +369,7 @@ type adminMachine struct {
 }
 
 type adminClient struct {
+	Approved  bool
 	ID        string
 	Name      string
 	Redirects string
@@ -392,7 +425,7 @@ func (s *Server) renderDevices(w http.ResponseWriter, r *http.Request, sess stor
 		return
 	}
 	show := r.URL.Query().Get("show")
-	if show != "online" && show != "offline" && show != "attention" {
+	if s.quickstart != nil || (show != "online" && show != "offline" && show != "attention") {
 		show = ""
 	}
 	now := time.Now()
@@ -400,6 +433,15 @@ func (s *Server) renderDevices(w http.ResponseWriter, r *http.Request, sess stor
 		Title: "Devices", Kind: "devices", CSRF: sess.CSRF, Error: msg, LoggedIn: true,
 		Show: show, MachineCount: len(rows), RefreshedAt: adminTimestamp(now),
 		SetupURL: s.setupURL(),
+	}
+	if s.quickstart != nil {
+		view.Title = "Local workspace"
+		approved, err := s.Store.ApprovedClients()
+		view.ApprovedApps = len(approved)
+		if err != nil {
+			http.Error(w, "cannot check app access", http.StatusInternalServerError)
+			return
+		}
 	}
 	for _, m := range rows {
 		machine := s.adminMachine(m, now)
@@ -431,21 +473,34 @@ func (s *Server) renderClients(w http.ResponseWriter, sess store.AdminSession, m
 		http.Error(w, "request failed", http.StatusInternalServerError)
 		return
 	}
-	tokens, err := s.Store.ListTokens()
-	if err != nil {
-		http.Error(w, "request failed", http.StatusInternalServerError)
-		return
-	}
 	view := adminView{
 		Title: "Clients", Kind: "clients", CSRF: sess.CSRF, Error: msg, LoggedIn: true,
 		SetupURL: s.setupURL(),
+	}
+	var approved map[string]bool
+	if s.quickstart != nil {
+		approved, err = s.Store.ApprovedClients()
+		if err != nil {
+			http.Error(w, "cannot check app access", http.StatusInternalServerError)
+			return
+		}
+		view.Title = "App access"
 	}
 	clientNames := make(map[string]string, len(clients))
 	for _, c := range clients {
 		clientNames[c.ID] = c.Name
 		view.Clients = append(view.Clients, adminClient{
-			ID: c.ID, Name: c.Name, Redirects: strings.Join(c.Redirects, ", "), Revoked: c.RevokedAt != nil,
+			ID: c.ID, Name: c.Name, Redirects: strings.Join(c.Redirects, ", "), Revoked: c.RevokedAt != nil, Approved: approved[c.ID],
 		})
+	}
+	if s.quickstart != nil {
+		s.renderAdmin(w, "layout", view)
+		return
+	}
+	tokens, err := s.Store.ListTokens()
+	if err != nil {
+		http.Error(w, "request failed", http.StatusInternalServerError)
+		return
 	}
 	now := time.Now()
 	for _, tok := range tokens {
@@ -579,8 +634,9 @@ func (s *Server) adminMachine(m store.Machine, now time.Time) adminMachine {
 		}
 		machine.LogicalCPUsLabel = adminCountLabel(machine.LogicalCPUs, "logical CPU")
 	}
+	metricsExpected := s.quickstart == nil || s.quickstart.ReportSystem
 	machine.Attention = machine.Revoked || machine.Paused || !machine.Online ||
-		machine.StatsStale || machine.LowDisk || (!machine.StatsKnown && !machine.Paused && !machine.Revoked)
+		machine.StatsStale || machine.LowDisk || (metricsExpected && !machine.StatsKnown)
 	machine.AttentionLabel, machine.AttentionDetail = adminAttention(machine)
 	return machine
 }
@@ -813,6 +869,10 @@ func (s *Server) renderAudit(w http.ResponseWriter, r *http.Request, sess store.
 }
 
 func (s *Server) renderAdmin(w http.ResponseWriter, name string, view adminView) {
+	view.Quickstart = s.quickstart
+	if s.quickstart != nil && view.LoggedIn && view.Kind == "devices" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := adminTemplates.ExecuteTemplate(w, name, view); err != nil {
 		s.Log.Error("admin template", "error", err)

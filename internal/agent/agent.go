@@ -118,6 +118,12 @@ func New(cfg Config, log *slog.Logger) (*Agent, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg.ReadOnly {
+		if client == nil {
+			client = &http.Client{}
+		}
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	a.httpClient = client
 	return a, nil
 }
@@ -234,6 +240,7 @@ func (a *Agent) session(ctx context.Context) error {
 		}
 		return errors.New("relay rejected hello")
 	}
+	a.Log.Info("agent connected", "name", a.Config.Name)
 	a.readyOnce.Do(func() { close(a.ready) })
 	a.writeStatus(true)
 	for _, ev := range a.exec.Jobs.Snapshot() {
@@ -349,11 +356,23 @@ func (a *Agent) sendJob(ctx context.Context, ev protocol.JobEvent) {
 }
 
 func (a *Agent) handle(ctx context.Context, msg protocol.Message) protocol.Message {
+	// The relay also limits access. Enforce the local owner's choice here
+	// before dispatching any RPC, including future jobs or transfer types.
+	if a.Config.ReadOnly && msg.Type != protocol.TypeToolCall {
+		return result(msg.Type+"_result", protocol.Ack{Error: "this device is read-only"})
+	}
 	switch msg.Type {
 	case protocol.TypeToolCall:
 		var call protocol.ToolCall
 		if err := protocol.Decode(msg.Payload, &call); err != nil {
 			return result(protocol.TypeToolResult, protocol.ToolResult{Error: err.Error()})
+		}
+		if a.Config.ReadOnly {
+			switch call.Name {
+			case "list_dir", "read_file", "search_files":
+			default:
+				return result(protocol.TypeToolResult, protocol.ToolResult{Error: "this device is read-only"})
+			}
 		}
 		res, err := a.exec.ExecResult(ctx, call.Name, call.Arguments)
 		if err != nil {

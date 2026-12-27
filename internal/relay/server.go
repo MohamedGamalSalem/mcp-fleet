@@ -45,6 +45,36 @@ type Server struct {
 	limit      ipLimit
 	oauthLimit ipLimit
 	tools      CatalogPolicy
+	quickstart *LocalWorkspace
+}
+
+// LocalWorkspace describes one private, read-only workspace. Both desktop
+// actions are optional and fixed by the launcher, never by a browser request.
+type LocalWorkspace struct {
+	Root         string
+	Sample       bool
+	ReportSystem bool
+	OpenFolder   func() error
+	Stop         func()
+}
+
+// NewQuickstart exposes only the read-only tools used by a single local agent.
+// Allow-list them so a new tool cannot expand quickstart access by default.
+func NewQuickstart(st *store.Store, log *slog.Logger, workspace LocalWorkspace) (*Server, error) {
+	var file CatalogFile
+	for _, tool := range Catalog() {
+		switch tool.Name {
+		case "list_machines", "search_tools", "read_file", "list_dir", "search_files":
+		default:
+			file.Hide = append(file.Hide, tool.Name)
+		}
+	}
+	s, err := NewWithCatalog(st, log, file)
+	if err != nil {
+		return nil, err
+	}
+	s.quickstart = &workspace
+	return s, nil
 }
 
 // New builds a relay server and its MCP tool surface.
@@ -104,10 +134,18 @@ func (s *Server) Handler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
-	mux.HandleFunc("/api/v1/enroll", s.handleEnroll)
-	mux.HandleFunc("/api/v1/pair", s.handlePair)
-	mux.HandleFunc("/admin/pair", s.handlePairAdmin)
-	mux.HandleFunc("/admin/pair/", s.handlePairAdmin)
+	if s.quickstart != nil {
+		mux.Handle("GET /{$}", http.RedirectHandler("/admin", http.StatusSeeOther))
+		mux.HandleFunc("/admin/connect", s.handleAuthorize)
+		mux.HandleFunc("/admin/devices/", http.NotFound)
+		mux.HandleFunc("/admin/pair", http.NotFound)
+		mux.HandleFunc("/admin/pair/", http.NotFound)
+	} else {
+		mux.HandleFunc("/api/v1/enroll", s.handleEnroll)
+		mux.HandleFunc("/api/v1/pair", s.handlePair)
+		mux.HandleFunc("/admin/pair", s.handlePairAdmin)
+		mux.HandleFunc("/admin/pair/", s.handlePairAdmin)
+	}
 	mux.HandleFunc("/agent/ws", s.handleAgentWS)
 	mux.HandleFunc("/.well-known/oauth-protected-resource", s.handleProtectedResource)
 	mux.HandleFunc("/.well-known/oauth-protected-resource/mcp", s.handleProtectedResource)
@@ -118,6 +156,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/revoke", s.handleRevoke)
 	mux.HandleFunc("/admin", s.handleAdmin)
 	mux.HandleFunc("/admin/", s.handleAdmin)
+	if s.quickstart != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Refuse alternate Host names even if they resolve to loopback.
+			if !loopbackPeer(r) || "http://"+r.Host != s.PublicURL {
+				http.Error(w, "use the local address shown by Fleet", http.StatusForbidden)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		})
+	}
 	return s.allowSources(mux)
 }
 

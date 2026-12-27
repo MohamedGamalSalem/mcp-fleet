@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/version"
 )
 
 func TestAdminDashboard(t *testing.T) {
@@ -55,7 +57,7 @@ func TestAdminDashboard(t *testing.T) {
 	case "windows":
 		wantOS = "Windows"
 	}
-	for _, want := range []string{"laptop", "online", wantOS, runtime.GOARCH, "0.1.0", "spare", "offline"} {
+	for _, want := range []string{"laptop", "online", wantOS, runtime.GOARCH, version.Version, "spare", "offline"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("devices missing %q\n%s", want, body)
 		}

@@ -13,7 +13,7 @@ import (
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/store"
 )
 
-func TestAuthorizeConsentDefaultsBrowserAndComputerUnchecked(t *testing.T) {
+func TestAuthorizeConsentDefaultsToReadOnSingleDevice(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "fleet.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -56,13 +56,10 @@ func TestAuthorizeConsentDefaultsBrowserAndComputerUnchecked(t *testing.T) {
 	}
 	body := rec.Body.String()
 
-	for _, cap := range []string{CapRead, CapWrite, CapShell, CapGit, CapTransfer} {
-		want := `value="laptop:` + cap + `" checked>`
-		if !strings.Contains(body, want) {
-			t.Fatalf("expected %s checked by default, missing %q in:\n%s", cap, want, body)
-		}
+	if strings.Count(body, " checked>") != 1 || !strings.Contains(body, `value="laptop:read" checked>`) {
+		t.Fatal("expected only laptop:read checked by default")
 	}
-	for _, cap := range []string{CapBrowser, CapComputer} {
+	for _, cap := range []string{CapWrite, CapShell, CapGit, CapTransfer, CapBrowser, CapComputer} {
 		unchecked := `value="laptop:` + cap + `">`
 		checked := `value="laptop:` + cap + `" checked>`
 		if !strings.Contains(body, unchecked) {

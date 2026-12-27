@@ -1,0 +1,126 @@
+{{define "workspace"}}
+<div class="overview-head workspace-head">
+  <div>
+    <h1>Local workspace</h1>
+    <p class="overview-note">Only on this computer · Read only · System reporting {{if .Quickstart.ReportSystem}}on{{else}}off{{end}}</p>
+  </div>
+  <div class="workspace-actions">
+    <span id="connection" class="status {{if .OnlineCount}}ok{{else}}warning{{end}}" role="status">{{if .OnlineCount}}Online{{else}}Reconnecting{{end}}</span>
+    {{if .Quickstart.Stop}}
+    <form method="post" action="/admin/workspace/stop">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Stop Fleet</button>
+    </form>
+    {{end}}
+  </div>
+</div>
+
+<section class="workspace card" aria-label="Set up Fleet">
+  <div class="step">
+    <div>
+      <h2>{{if .Quickstart.Sample}}Your starter folder{{else}}Your shared folder{{end}}</h2>
+      {{if .Quickstart.Sample}}
+      <p>Start with the sample README. Add copies of files here only when you want approved apps to read them.</p>
+      {{else}}
+      <p>Approved apps can read and search files here, including files added later. They cannot edit files or run commands through Fleet.</p>
+      {{end}}
+      <code class="path">{{.Quickstart.Root}}</code>
+    </div>
+    {{if .Quickstart.OpenFolder}}
+    <form method="post" action="/admin/workspace/open">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit">Open folder</button>
+    </form>
+    {{end}}
+  </div>
+
+  <div class="step">
+    <div>
+      <h2>Connect your app</h2>
+      <p>In the app’s MCP settings, add a server named <strong>fleet-local</strong>. Choose <strong>Streamable HTTP</strong> and paste this address.</p>
+      <div class="copy-row">
+        <code id="endpoint">{{.SetupURL}}</code>
+        <button class="primary" type="button" data-copy="endpoint" hidden>Copy address</button>
+      </div>
+      <p>When your browser opens, check the app name and choose <strong>Allow read access</strong>. Only approve requests you started.</p>
+      <details class="instructions">
+        <summary>Using Codex?</summary>
+        <p>In Codex settings, open <strong>MCP servers</strong> and add the address above. If you prefer the terminal, use this command with an unused server name.</p>
+        <div class="copy-row">
+          <code id="codex-command">codex mcp add fleet-local --url {{.SetupURL}}</code>
+          <button type="button" data-copy="codex-command" hidden>Copy command</button>
+        </div>
+        <p>If you already added this address, run <code>codex mcp login fleet-local</code> to sign in again.</p>
+      </details>
+    </div>
+    <a class="app-link" href="/admin/clients">App access <span id="approved" aria-live="polite">{{.ApprovedApps}}</span> →</a>
+  </div>
+
+  <div class="step">
+    <div>
+      <h2>Try it in your app</h2>
+      <div class="copy-row">
+        <p id="example">{{if .Quickstart.Sample}}Use Fleet to read README.md on local and summarize it in one sentence.{{else}}Use Fleet to list the files in the current folder on local.{{end}}</p>
+        <button type="button" data-copy="example" hidden>Copy prompt</button>
+      </div>
+      <p class="muted">See what your app did in <a href="/admin/audit">Activity</a>. To disconnect an app, open <a href="/admin/clients">App access</a> and choose <strong>Revoke</strong>.</p>
+    </div>
+  </div>
+</section>
+<p class="muted workspace-note">Stopping Fleet disconnects apps until you restart it. Saved approvals stay with this folder. <a href="/admin">Refresh</a></p>
+{{end}}
+
+{{define "stopped"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fleet stopped</title>
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body class="login-page">
+<main>
+  <section class="setup login-panel card">
+    <h1>Fleet stopped</h1>
+    <p>Apps are disconnected. You can close this tab.</p>
+    <p class="muted">Start Fleet again to reconnect. Your files and app approvals are saved for this folder.</p>
+  </section>
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "apps"}}
+<section class="local-apps">
+  <div class="overview-head">
+    <div>
+      <h1>App access</h1>
+      <p class="overview-note">Only apps marked <strong>Read only</strong> can read your shared folder. Revoke an app to disconnect it and prevent it from reconnecting until you approve it again.</p>
+    </div>
+    <a class="refresh" href="/admin">Connect an app</a>
+  </div>
+  <p><code>{{.Quickstart.Root}}</code></p>
+  {{range .Clients}}
+  <section class="card local-app">
+    <div>
+      <h2>{{.Name}}</h2>
+      <span class="status {{if .Approved}}ok{{end}}">{{if .Revoked}}Revoked{{else if .Approved}}Read only{{else}}No access{{end}}</span>
+      <p class="muted">{{.Redirects}}</p>
+    </div>
+    {{if and .Approved (not .Revoked)}}
+    <form class="inline" method="post" action="/admin/clients/revoke">
+      <input type="hidden" name="csrf" value="{{$.CSRF}}">
+      <input type="hidden" name="id" value="{{.ID}}">
+      <button class="danger" type="submit">Revoke</button>
+    </form>
+    {{end}}
+  </section>
+  {{else}}
+  <div class="empty">
+    <h2>No apps yet</h2>
+    <p>When you add Fleet in your app and approve the connection, you’ll see it here.</p>
+  </div>
+  {{end}}
+</section>
+{{end}}

@@ -16,6 +16,7 @@ type Config struct {
 	Credential             string   `json:"credential"`
 	AllowedRoots           []string `json:"allowed_roots"`
 	Denylist               []string `json:"denylist,omitempty"`
+	ReadOnly               bool     `json:"read_only,omitempty"`
 	RequireApproval        bool     `json:"require_approval"`
 	DisableDefaultDenylist bool     `json:"disable_default_denylist,omitempty"`
 	TLSCert                string   `json:"tls_cert,omitempty"`
@@ -83,6 +84,10 @@ func LoadConfig(path string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	return parseConfig(path, b)
+}
+
+func parseConfig(path string, b []byte) (Config, error) {
 	var cfg Config
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return Config{}, err
@@ -93,15 +98,65 @@ func LoadConfig(path string) (Config, error) {
 	return cfg, nil
 }
 
-// SaveConfig writes cfg. Parent directories are created mode 0700.
+// SaveConfig writes a complete replacement in the same directory so a failed
+// write cannot truncate an existing identity.
 func SaveConfig(path string, cfg Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
+	return saveJSON(path, cfg, false)
+}
+
+// SaveNewConfig fails if another enrollment created the file while we waited.
+func SaveNewConfig(path string, cfg Config) error {
+	return saveJSON(path, cfg, true)
+}
+
+// SetReportSystem edits only the requested field, including on configurations
+// from newer versions which have keys this agent does not know.
+func SetReportSystem(path string, enabled bool) error {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	b = append(b, '\n')
-	return os.WriteFile(path, b, 0o600)
+	if _, err := parseConfig(path, b); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return err
+	}
+	fields["report_system"] = json.RawMessage(fmt.Sprint(enabled))
+	return saveJSON(path, fields, false)
+}
+
+func saveJSON(path string, value any, exclusive bool) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if !exclusive {
+		// Follow an existing config symlink as os.WriteFile did.
+		if target, err := filepath.EvalSymlinks(path); err == nil {
+			path = target
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+	}
+	b, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".agent-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(b, '\n')); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if exclusive {
+		return os.Link(tmp.Name(), path)
+	}
+	return os.Rename(tmp.Name(), path)
 }

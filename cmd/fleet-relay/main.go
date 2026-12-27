@@ -25,6 +25,11 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "quickstart":
+		if err := quickstart(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	case "serve":
 		if err := serve(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -79,6 +84,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
+  fleet-relay quickstart [--open] [--root DIR] [--port 8787] [--report-system]
   fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--catalog data/catalog.json] [--public-url https://host] [--tls-cert file] [--tls-key file] [--client-ca file] [--allow CIDR]
   fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]
   fleet-relay token list
@@ -101,6 +107,9 @@ Usage:
   fleet-relay catalog show --name TOOL [--file data/catalog.json]
   fleet-relay catalog alias --name TOOL --as ALIAS [--file data/catalog.json]
   fleet-relay catalog unalias --as ALIAS [--file data/catalog.json]
+
+Quickstart runs a read-only agent and relay together on this computer.
+Start with the sample folder or choose one existing project with --root.
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)

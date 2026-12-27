@@ -60,6 +60,11 @@ archives:
       - assets/logo-dark.png
       - assets/dashboard.png
       - docs/oauth.md
+      - docs/testing/e2e-quickstart.md
+      - src: "scripts/launch/{{ .Os }}/*"
+        strip_parent: true
+        info:
+          mode: 0755
       - docs/testing/e2e-v0.5.0.md
       - ROADMAP.md
       - go.mod

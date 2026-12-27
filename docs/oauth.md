@@ -19,13 +19,20 @@ WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected
 | GET | `/.well-known/oauth-protected-resource` and `.../mcp` | RFC 9728 protected resource metadata. `resource` is `<origin>/mcp`. `authorization_servers` is the relay origin. |
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414 metadata. PKCE `S256` only. Grants `authorization_code` and `refresh_token`. |
 | POST | `/register` | RFC 7591 dynamic client registration. |
-| GET | `/authorize` | Approval page. |
+| GET, POST | `/authorize` | Review permissions and approve or decline. |
+| GET, POST | `/admin/connect` | Quickstart only. Discover this local endpoint through the authorization server metadata. |
 | POST | `/token` | Code exchange and refresh. |
 | POST | `/revoke` | RFC 7009. Unknown tokens still return 200. |
 
 Set `--public-url https://fleet.example.com` when a reverse proxy terminates TLS. That origin is the issuer and the resource audience. Without it, the relay uses the request host, and `X-Forwarded-Proto` / `X-Forwarded-Host` only when the peer is loopback.
 
-## What the operator does
+## Local quickstart
+
+`fleet-relay quickstart` exposes a single read-only device on loopback. Discovery advertises `/admin/connect`. A signed-in owner sees the folder, client name, return address, and an explicit **Allow read access** or **Decline** choice. The approval requires an owner session, a matching origin and a CSRF token. No app is approved automatically. In a different browser, use a fresh code from the Fleet window. The fallback `/authorize` route always requires a one-time code to approve.
+
+Both paths accept only `local:read`. Wildcards and other capabilities are rejected on the server. Registration gives no file access. Declining consumes the pending request and returns `access_denied` without consuming a code. Changing folders switches to a separate database. Stop takes the agent offline while **App access → Revoke** removes the app’s grants and refresh tokens.
+
+## Standalone relay
 
 Pair the computer first. `fleet-agent enroll` without `--code` prints a device pairing code. Approve that code with `fleet-relay devices approve CODE` or from `/admin/pair`. The device code expires in 10 minutes and works once.
 
@@ -35,7 +42,7 @@ Then create the client approval code.
 fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
 ```
 
-The client approval code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and chooses capabilities per machine. Each current machine starts with `read`, `write`, `shell`, `git`, and `transfer` checked. `browser`, `computer`, and the `*` row start unchecked.
+The client approval code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and chooses capabilities per machine. When one machine is available, only `read` starts checked. With several machines nothing starts checked. The **Select read only** button previews a single machine without consuming a code. Review the permissions and approve separately. The `*` row always starts unchecked. Existing grants and the permissions supported by older releases are unchanged.
 
 | Capability | Tools |
 | --- | --- |
@@ -49,7 +56,7 @@ The client approval code is shown once, lasts 15 minutes, and is stored as a SHA
 
 `list_machines` works without a capability grant. Uncheck every capability the client does not need on each machine. Leave `*` unchecked unless access to every current and future machine is deliberate. Before approval, recheck every machine and capability.
 
-If the approval code is invalid, retry keeps the submitted selections that are still supported. A supported empty selection remains empty. Enter a current one-time code and retry. A completely new request, including one made because the request itself expired, starts each current machine with the five default capabilities checked.
+If the approval code is invalid, retry keeps the submitted selections that are still supported. A supported empty selection remains empty. Enter a current one-time code and retry. A new request after expiry starts with the safe defaults above.
 
 Start with `read` on one machine. Add `write` after checking the agent root. Add `transfer` to both ends only for an intended machine-to-machine file flow. Add `git` or `shell` only when the task needs them.
 

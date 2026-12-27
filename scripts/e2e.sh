@@ -21,10 +21,11 @@ cleanup() {
   if [[ -n "${DOCKER:-}" ]]; then
     compose down -v >/dev/null 2>&1 || true
   fi
-  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-caddy e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent e2e-pair; do
+  for s in e2e-relay e2e-laptop e2e-work e2e-dup e2e-allow-deny e2e-allow-ok e2e-mtls e2e-mtls-nocert e2e-mtls-agent e2e-pair; do
     tmux -f /exec-daemon/tmux.portal.conf kill-session -t "$s" >/dev/null 2>&1 || tmux kill-session -t "$s" >/dev/null 2>&1 || true
   done
   jobs -p | xargs -r kill >/dev/null 2>&1 || true
+  wait || true
 }
 trap cleanup EXIT
 
@@ -188,8 +189,8 @@ fi
 
 echo "== device pairing =="
 PAIR_CFG=$RUN/cfg/pairbox.json
-$AGENT enroll --relay http://127.0.0.1:8787 --name pairbox --root "$RUN/laptop" --config "$PAIR_CFG" > "$LOG/pair.txt" 2>&1 &
-PAIR_PID=$!
+touch "$LOG/pair.txt"
+"${TMUX[@]}" new-session -d -s e2e-pair -- bash -c "exec $AGENT enroll --run --relay http://127.0.0.1:8787 --name pairbox --root $RUN/laptop --config $PAIR_CFG > $LOG/pair.txt 2>&1"
 PAIR_CODE=""
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 20; do
   PAIR_CODE=$(sed -n 's/^pairing code: //p' "$LOG/pair.txt")
@@ -202,15 +203,23 @@ if [[ -z "$PAIR_CODE" ]]; then
   exit 1
 fi
 $RELAY devices approve --db "$DB" "$PAIR_CODE" >/dev/null
-wait "$PAIR_PID"
+for _ in $(seq 1 50); do
+  grep -q 'agent connected' "$LOG/pair.txt" && break
+  sleep 0.2
+done
+grep -q 'agent connected' "$LOG/pair.txt" || { echo "agent did not start after pairing" >&2; exit 1; }
 grep -q 'enrolled pairbox' "$LOG/pair.txt" || { echo "pairing did not finish" >&2; cat "$LOG/pair.txt" >&2; exit 1; }
 PAIR_CRED=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["credential"])' "$PAIR_CFG")
 if grep -a -F -q "$PAIR_CRED" "$DB" || grep -a -F -q "$PAIR_CODE" "$DB"; then
   echo "database stored the device token or the pairing code" >&2
   exit 1
 fi
-"${TMUX[@]}" new-session -d -s e2e-pair -- bash -c "exec $AGENT run --config $PAIR_CFG > $LOG/pair-agent.log 2>&1"
-sleep 0.8
+$AGENT doctor --config "$PAIR_CFG" > "$LOG/doctor.txt"
+grep -q 'Relay reachable' "$LOG/doctor.txt"
+$AGENT report-system on --config "$PAIR_CFG"
+$AGENT doctor --config "$PAIR_CFG" > "$LOG/doctor.txt"
+grep -q 'System reporting: yes' "$LOG/doctor.txt"
+$AGENT report-system off --config "$PAIR_CFG"
 $RELAY token create --name pair --machines pairbox --db "$DB" > "$LOG/token-pair.txt"
 TOKEN_PAIR=$(sed -n 's/^client token: //p' "$LOG/token-pair.txt")
 FLEET_E2E_PAIR=1 \
@@ -287,6 +296,7 @@ else
 fi
 
 echo "== installer =="
+bash scripts/test-install.sh
 REL=$RUN/release
 mkdir -p "$REL"
 case $(uname -m) in
@@ -593,9 +603,6 @@ if [[ ! -x "$RUN/bin/caddy" ]]; then
   curl -fsSL -o "$RUN/caddy.tgz" https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz
   tar -C "$RUN/bin" -xzf "$RUN/caddy.tgz" caddy
 fi
-if ! grep -q '[[:space:]]chatgpt\.example$' /etc/hosts; then
-  echo '127.0.0.1 chatgpt.example' | sudo tee -a /etc/hosts >/dev/null
-fi
 cat > "$RUN/Caddyfile" <<'EOF'
 {
 	auto_https disable_redirects
@@ -609,7 +616,8 @@ chatgpt.example:8444 {
 	reverse_proxy 127.0.0.1:9099
 }
 EOF
-"${TMUX[@]}" new-session -d -s e2e-caddy -- bash -c "exec $RUN/bin/caddy run --config $RUN/Caddyfile > $LOG/caddy.log 2>&1"
+# Caddy ignores tmux's SIGHUP. Keep it as a child so cleanup sends SIGTERM.
+"$RUN/bin/caddy" run --config "$RUN/Caddyfile" > "$LOG/caddy.log" 2>&1 &
 CA=${XDG_DATA_HOME:-$HOME/.local/share}/caddy/pki/authorities/local/root.crt
 ready=0
 for _ in $(seq 1 40); do
@@ -637,6 +645,6 @@ echo "== fake web connector =="
   --listen 127.0.0.1:9099 \
   --approval "$WEB_CODE" \
   --machine laptop)
-compose down
+compose down -v
 DOCKER=""
 echo "e2e ok"

@@ -3,7 +3,6 @@ package relay
 import (
 	"encoding/json"
 	"errors"
-	"html/template"
 	"net"
 	"net/http"
 	"net/url"
@@ -96,9 +95,15 @@ func (s *Server) handleAuthServerMeta(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := s.origin(r)
+	authorize := base + "/authorize"
+	if s.quickstart != nil {
+		// Keep the owner cookie restricted to /admin. Only the local
+		// read-only flow can reuse an existing dashboard session.
+		authorize = base + "/admin/connect"
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issuer":                                         base,
-		"authorization_endpoint":                         base + "/authorize",
+		"authorization_endpoint":                         authorize,
 		"token_endpoint":                                 base + "/token",
 		"registration_endpoint":                          base + "/register",
 		"revocation_endpoint":                            base + "/revoke",
@@ -257,21 +262,31 @@ func (s *Server) showAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	s.renderConsent(w, consentData{
-		ClientName: client.Name,
-		RequestID:  pending.ID,
-		Machines:   names,
-		Caps:       fleetoauth.KnownCaps,
+	s.renderConsent(w, r, consentData{
+		ClientName: client.Name, RedirectURI: pending.RedirectURI,
+		RequestID: pending.ID,
+		Machines:  names,
+		Caps:      fleetoauth.KnownCaps,
 	})
 }
 
 func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
-	if err := r.ParseForm(); err != nil {
+	signedIn := s.quickstart != nil && r.URL.Path == "/admin/connect"
+	if signedIn {
+		sess, ok := s.adminSession(r)
+		if !ok {
+			http.Error(w, "Your session expired. Sign in again and restart the connection.", http.StatusUnauthorized)
+			return
+		}
+		if !s.adminPostOK(w, r, sess) {
+			return
+		}
+	} else if err := r.ParseForm(); err != nil {
 		http.Error(w, "bad form", http.StatusBadRequest)
 		return
 	}
-	pending, err := s.Store.GetPending(r.FormValue("request"))
+	pending, err := s.Store.GetPending(r.PostForm.Get("request"))
 	if err != nil {
 		http.Error(w, "this approval request expired", http.StatusBadRequest)
 		return
@@ -281,16 +296,38 @@ func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unknown client", http.StatusBadRequest)
 		return
 	}
+	if r.PostForm.Get("deny") == "yes" {
+		if err := s.Store.DeletePending(pending.ID); err != nil {
+			http.Error(w, "this approval request expired", http.StatusBadRequest)
+			return
+		}
+		s.redirectOAuthError(w, r, pending.RedirectURI, pending.State, "access_denied")
+		return
+	}
 	names, err := s.consentMachines()
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	// This is a selection preview. The user still reviews the permissions
+	// and submits a one-time approval code in a separate form.
+	if name := r.PostForm.Get("read_only"); name != "" && s.quickstart == nil {
+		if !slices.Contains(names, name) {
+			http.Error(w, "unknown machine", http.StatusBadRequest)
+			return
+		}
+		s.renderConsent(w, r, consentData{
+			ClientName: client.Name, RedirectURI: pending.RedirectURI, RequestID: pending.ID, Machines: names, Caps: fleetoauth.KnownCaps,
+			Selected: map[string][]string{name: {CapRead}},
+		})
 		return
 	}
 	grants := map[string][]string{}
 	var invalidGrant bool
 	for _, item := range r.PostForm["grant"] {
 		machine, caps, err := fleetoauth.ParseGrantSpec(strings.ReplaceAll(item, ":", "="))
-		if err != nil || (machine != "*" && !slices.Contains(names, machine)) {
+		if err != nil || (machine != "*" && !slices.Contains(names, machine)) ||
+			(s.quickstart != nil && (machine == "*" || len(caps) != 1 || caps[0] != CapRead)) {
 			invalidGrant = true
 			continue
 		}
@@ -302,12 +339,12 @@ func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
 		message = "choose a known machine and capability from the list"
 	case len(grants) == 0:
 		message = "select at least one capability"
-	case s.Store.ConsumeApproval(r.FormValue("code")) != nil:
+	case !signedIn && s.Store.ConsumeApproval(r.PostForm.Get("code")) != nil:
 		message = "approval code was not accepted. Your machine and capability selections are preserved. Enter a current one-time approval code and retry."
 	}
 	if message != "" {
-		s.renderConsent(w, consentData{
-			ClientName: client.Name, RequestID: pending.ID, Machines: names, Caps: fleetoauth.KnownCaps,
+		s.renderConsent(w, r, consentData{
+			ClientName: client.Name, RedirectURI: pending.RedirectURI, RequestID: pending.ID, Machines: names, Caps: fleetoauth.KnownCaps,
 			Selected: grants, Error: message,
 		})
 		return
@@ -321,12 +358,16 @@ func (s *Server) finishAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
+	// Claim the pending request once, including simultaneous clicks.
+	if err := s.Store.DeletePending(pending.ID); err != nil {
+		http.Error(w, "this approval request expired", http.StatusBadRequest)
+		return
+	}
 	raw, err := s.Store.CreateAuthCode(pending.ClientID, pending.RedirectURI, pending.Challenge, pending.Resource, pending.Scope, capsJSON, machines, fleetoauth.CodeTTL)
 	if err != nil {
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	_ = s.Store.DeletePending(pending.ID)
 	s.redirectCode(w, r, pending.RedirectURI, pending.State, raw)
 }
 
@@ -520,71 +561,51 @@ func (s *Server) consentMachines() ([]string, error) {
 }
 
 type consentData struct {
-	ClientName string
-	RequestID  string
-	Machines   []string
-	Caps       []string
-	Selected   map[string][]string // nil on GET, possibly empty on POST
-	Error      string
+	Quickstart   bool
+	ReportSystem bool
+	RedirectURI  string
+	CSRF         string
+	Folder       string
+	ClientName   string
+	RequestID    string
+	Machines     []string
+	Caps         []string
+	Selected     map[string][]string // nil on GET, possibly empty on POST
+	Error        string
 }
 
 func (d consentData) Checked(machine, capability string) bool {
 	if d.Selected == nil {
-		return machine != "*" && fleetoauth.DefaultCheckedCap(capability)
+		return len(d.Machines) == 1 && machine == d.Machines[0] && machine != "*" && fleetoauth.DefaultCheckedCap(capability)
 	}
 	return slices.Contains(d.Selected[machine], capability)
 }
 
-var consentTmpl = template.Must(template.New("consent").Parse(`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mcp-fleet approval</title>
-<style>
-body { font: 16px/1.4 ui-sans-serif, system-ui, sans-serif; margin: 2rem auto; max-width: 36rem; padding: 0 1rem; color: #1c1917; }
-h1 { font-size: 1.25rem; }
-fieldset { border: 1px solid #d6d3d1; margin: 1rem 0; }
-label { display: block; margin: 0.25rem 0; }
-.error { color: #9f1239; }
-button { font: inherit; padding: 0.4rem 0.8rem; }
-code { font-family: ui-monospace, monospace; }
-</style>
-</head>
-<body>
-<h1>Allow {{.ClientName}}?</h1>
-<p>This client will call the relay as you. Enter an approval code from the relay host, then choose what it may do on each machine.</p>
-{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-<form method="post" action="/authorize">
-<input type="hidden" name="request" value="{{.RequestID}}">
-<p><label>Approval code <input name="code" autocomplete="off" required></label></p>
-{{range .Machines}}
-<fieldset>
-<legend>{{.}}</legend>
-{{$m := .}}
-{{range $.Caps}}
-<label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if $.Checked $m .}} checked{{end}}> {{.}}</label>
-{{end}}
-</fieldset>
-{{end}}
-<fieldset>
-<legend>all current and future machines</legend>
-{{range .Caps}}
-<label><input type="checkbox" name="grant" value="*:{{.}}"{{if $.Checked "*" .}} checked{{end}}> {{.}}</label>
-{{end}}
-</fieldset>
-<button type="submit">Allow</button>
-</form>
-<p>On the relay host: <code>fleet-relay oauth code</code></p>
-</body>
-</html>
-`))
-
-func (s *Server) renderConsent(w http.ResponseWriter, data consentData) {
+func (s *Server) renderConsent(w http.ResponseWriter, r *http.Request, data consentData) {
+	if s.quickstart != nil {
+		data.Quickstart = true
+		data.ReportSystem = s.quickstart.ReportSystem
+		data.Caps = []string{CapRead}
+		if r.URL.Path == "/admin/connect" {
+			if sess, ok := s.adminSession(r); ok {
+				data.CSRF = sess.CSRF
+				data.Folder = s.quickstart.Root
+			}
+		}
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if data.CSRF != "" {
+		// Browsers send an Origin for the same-site approval POST.
+		w.Header().Set("Referrer-Policy", "same-origin")
+	}
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'")
 	if data.Error != "" && data.RequestID != "" {
 		w.WriteHeader(http.StatusBadRequest)
 	}
-	_ = consentTmpl.Execute(w, data)
+	if err := adminTemplates.ExecuteTemplate(w, "consent", data); err != nil {
+		s.Log.Error("render consent", "error", err)
+	}
 }

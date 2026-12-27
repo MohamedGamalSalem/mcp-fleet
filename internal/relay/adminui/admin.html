@@ -34,6 +34,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>{{.Title}} · mcp-fleet</title>
+  {{if and .Quickstart (eq .Kind "devices")}}<script defer src="/admin/static/workspace.js"></script>{{end}}
   <link rel="stylesheet" href="/admin/static/admin.css">
 </head>
 <body>
@@ -41,10 +42,10 @@
   {{template "brand" .}}
   {{if .LoggedIn}}
   <nav aria-label="Primary">
-    <a href="/admin"{{if eq .Kind "devices"}} aria-current="page"{{end}}>Devices</a>
-    <a href="/admin/pair"{{if eq .Kind "pair"}} aria-current="page"{{end}}>Pair</a>
-    <a href="/admin/clients"{{if eq .Kind "clients"}} aria-current="page"{{end}}>Clients</a>
-    <a href="/admin/audit"{{if eq .Kind "audit"}} aria-current="page"{{end}}>Audit</a>
+    <a href="/admin"{{if eq .Kind "devices"}} aria-current="page"{{end}}>{{if .Quickstart}}Home{{else}}Devices{{end}}</a>
+    {{if not .Quickstart}}<a href="/admin/pair"{{if eq .Kind "pair"}} aria-current="page"{{end}}>Pair</a>{{end}}
+    <a href="/admin/clients"{{if eq .Kind "clients"}} aria-current="page"{{end}}>{{if .Quickstart}}App access{{else}}Clients{{end}}</a>
+    <a href="/admin/audit"{{if eq .Kind "audit"}} aria-current="page"{{end}}>{{if .Quickstart}}Activity{{else}}Audit{{end}}</a>
     <form class="inline" method="post" action="/admin/logout">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <button type="submit">Log out</button>
@@ -58,7 +59,7 @@
 </main>
 <footer class="setup muted">
   <span>Private operations console</span>
-  {{if .SetupURL}}<span>MCP endpoint <code>{{.SetupURL}}</code></span>{{end}}
+  {{if and .SetupURL (not .Quickstart)}}<span>MCP endpoint <code>{{.SetupURL}}</code></span>{{end}}
 </footer>
 </body>
 </html>
@@ -81,12 +82,18 @@
     <div class="login-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="9" r="4"/><path d="M8 13l-1 7h10l-1-7M12 13v4"/></svg>
     </div>
+    {{if .Quickstart}}
+    <h1 id="login-title">Unlock Fleet</h1>
+    <p class="muted">Enter the one-time code from the Fleet window on this computer. Leave that window open while you use Fleet.</p>
+    {{else}}
     <h1 id="login-title">Fleet sign in</h1>
     <p class="muted">Generate a one-time owner code on the relay host, then enter it below.</p>
     <p><code class="code-command">fleet-relay oauth code</code></p>
+    {{end}}
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
     <form method="post" action="/admin/login" autocomplete="off">
-      <label>Approval code<br><input type="password" name="code" required autofocus></label>
+      <label>Approval code<br><input type="password" name="code" autocomplete="one-time-code" required autofocus></label>
+      {{if .Quickstart}}<p class="muted">Expired or already used? Press Enter in the Fleet window for a new code.</p>{{end}}
       <p><button type="submit">Sign in</button></p>
     </form>
   </section>
@@ -101,10 +108,13 @@
 
 {{define "body"}}
 {{if eq .Kind "devices"}}
+{{if .Quickstart}}
+{{template "workspace" .}}
+{{else}}
 <div class="overview-head">
   <div>
     <h1>Fleet overview</h1>
-    <p class="overview-note">Machine health · refreshed <time>{{.RefreshedAt}}</time> · <a href="/admin/clients">MCP setup</a></p>
+    <p class="overview-note">Refreshed <time>{{.RefreshedAt}}</time> · <a href="/admin/clients">MCP setup</a></p>
   </div>
   <a class="refresh" href="/admin{{if .Show}}?show={{.Show}}{{end}}"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 6a5.5 5.5 0 1 0 .25 4M13 2.5V6H9.5"/></svg>Refresh devices</a>
 </div>
@@ -116,7 +126,7 @@
     <a class="count{{if .AttentionCount}} warning{{end}}" href="/admin?show=attention"{{if eq .Show "attention"}} aria-current="page"{{end}}><strong class="count-value">{{.AttentionCount}}</strong><span>Attention</span></a>
   </nav>
 </section>
-
+{{end}}
 <section class="fleet-list" aria-label="Machines">
 {{range .Machines}}
   <details class="machine{{if .Attention}} warning{{end}}">
@@ -135,9 +145,16 @@
         {{if .Revoked}}<span class="status bad status-attention">Revoked</span>
         {{else if .Paused}}<span class="status warning status-attention">Paused</span>
         {{else if .StatsStale}}<span class="status warning status-attention">Reporting delayed</span>
-        {{else if not .StatsKnown}}<span class="status muted status-attention">Metrics not reported</span>{{end}}
+        {{else if and (not .StatsKnown) (not $.Quickstart)}}<span class="status muted status-attention">Metrics not reported</span>{{end}}
         {{if and .LowDisk (ne .AttentionLabel "Low disk space")}}<span class="disk-alert-badge">Low disk</span>{{end}}
       </span>
+      {{if and $.Quickstart (not $.Quickstart.ReportSystem)}}
+      <span class="metrics local-summary">
+        <span class="metric"><span>Permission</span><strong>Read only</strong></span>
+        <span class="metric"><span>System reporting</span><strong>Off</strong></span>
+        <span class="metric"><span>Last seen</span><strong>{{.LastSeenShort}}</strong></span>
+      </span>
+      {{else}}
       <span class="metrics" aria-label="Machine status">
         <span class="metric stat-cpu"><span>CPU</span><strong>{{.CPUPercent}}</strong>
           {{if .CPUPercentKnown}}<meter aria-label="CPU used" min="0" max="100" value="{{.CPUPercentValue}}">{{.CPUPercent}} used</meter>{{end}}
@@ -159,6 +176,7 @@
         <span class="metric stat-uptime"><span>Uptime</span><strong>{{.Uptime}}</strong></span>
         <span class="metric stat-seen"><span>Seen</span><strong><time title="{{.LastSeenTitle}}">{{.LastSeenShort}}</time></strong></span>
       </span>
+      {{end}}
       <span class="details-affordance"><span>Details</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>
     </summary>
 
@@ -183,13 +201,21 @@
           {{else if .Paused}}
           <p>System metrics are hidden while paused. Resume the device to reconnect.</p>
           {{else if .Online}}
-          <p>No system sample has been received. This agent may be older or may not have opted in to system reporting.</p>
+          {{if and $.Quickstart $.Quickstart.ReportSystem}}<p>Waiting for the first system sample. Refresh in 15 seconds.</p>
+          {{else if $.Quickstart}}<p>For live metrics, start quickstart with <code>--report-system</code>. This shares health data with your read clients.</p>
+          {{else}}<p>No system sample has been received. This agent may be older or may not have opted in to system reporting.</p>{{end}}
           {{else}}
           <p>The agent is offline, so current system data is unavailable.</p>
           {{end}}
         </div>
         {{end}}
       </section>
+      {{if and $.Quickstart (not $.Quickstart.ReportSystem)}}
+      <section class="machine-overview">
+        <h2>Try a request</h2>
+        <p>Ask your MCP client to list the files in <code>.</code> on <strong>local</strong>. You can check which tools it used in the <a href="/admin/audit">audit log</a>.</p>
+      </section>
+      {{else}}
       <section class="machine-overview">
         <h2>Memory and storage</h2>
         {{if .MemoryKnown}}
@@ -210,9 +236,10 @@
           {{end}}
         {{else if .StatsKnown}}<p class="muted">No fixed drives were reported.</p>{{end}}
       </section>
+      {{end}}
     </div>
 
-    {{if not .Revoked}}
+    {{if and (not .Revoked) (not $.Quickstart)}}
     <div class="machine-actions" aria-label="Actions for {{.Name}}">
       <form class="inline" method="post" action="/admin/devices/rename">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -262,10 +289,13 @@
 </section>
 
 {{else if eq .Kind "clients"}}
+{{if .Quickstart}}
+{{template "apps" .}}
+{{else}}
 <h1>Clients and access</h1>
 <section class="setup">
   <h2 class="section-heading">Connect a client</h2>
-  <p>OAuth clients register through MCP discovery. Approve an authorization request with a one-time code from <code>fleet-relay oauth code</code>. Review every pre-checked capability, keep only what the client needs, then add capabilities per machine as needed.</p>
+  <p>OAuth clients register through MCP discovery. Approve an authorization request with a one-time code from <code>fleet-relay oauth code</code>. Start with read access on one machine, then add only the permissions the client needs.</p>
   <p>Static tokens are created with the relay CLI. Scope each token to the machines it needs. Empty capability data on legacy tokens means <strong>all capabilities</strong> on those machines.</p>
   <p class="muted">Start with <code>fleet-relay token create --name NAME --machines MACHINE --grant MACHINE=read</code>, then add only the capabilities that client requires.</p>
   {{if .SetupURL}}<p>MCP setup URL: <code>{{.SetupURL}}</code></p>{{else}}<p class="muted">The relay’s trusted public URL is not configured.</p>{{end}}
@@ -344,6 +374,7 @@
 </table>
 </div>
 
+{{end}}
 {{else if eq .Kind "pair"}}
 <h1>{{if .LoggedIn}}Pair a device{{else}}Pair sign in{{end}}</h1>
 {{if not .LoggedIn}}
@@ -358,7 +389,8 @@
 <section class="setup">
   <h2 class="section-heading">Finish pairing</h2>
   <ol>
-    <li>Start <code>fleet-agent enroll</code>. It prints a one-time pairing code and appears below while the request is pending.</li>
+    <li>On your other computer, open <strong>Join Fleet</strong> or run <code>fleet-agent join</code>.{{if .SetupURL}} Paste <code>{{.SetupURL}}</code> when asked for the relay address.{{else}} Enter this relay’s trusted HTTPS address.{{end}}</li>
+    <li>Choose one folder to share read-only and confirm. The computer displays a pairing code valid for 10 minutes.</li>
     <li>Confirm the device name is the machine you intended to add.</li>
     <li>Enter the agent’s pairing code below and approve it. Enrollment then saves the agent configuration.</li>
   </ol>
@@ -374,7 +406,7 @@
     <p><button type="submit">Approve device</button></p>
   </form>
 </div>
-<p>Start <code>fleet-agent run</code> or install a service. <a href="/admin">Back to devices</a></p>
+<p>Join Fleet and <code>enroll --run</code> start automatically after approval. Otherwise start <code>fleet-agent run</code> or install a service. <a href="/admin">Back to devices</a></p>
 {{end}}
 
 {{else if eq .Kind "audit"}}
@@ -406,4 +438,79 @@
 </table>
 </div>
 {{end}}
+{{end}}
+
+{{define "consent"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Approve a client · mcp-fleet</title>
+  <link rel="stylesheet" href="/admin/static/admin.css">
+</head>
+<body class="consent">
+<header>{{template "brand" .}}</header>
+<main>
+  <h1>Connect {{.ClientName}}?</h1>
+  <p class="muted">Returns to <code>{{.RedirectURI}}</code></p>
+  {{if .Quickstart}}
+  <p class="muted">Approve only if you just started this connection. The app can read and search your shared files, including files you add later. It cannot edit files or run commands through Fleet.{{if .ReportSystem}} It can also see system health while reporting is on.{{end}}</p>
+  {{if .Folder}}<p>Folder<br><code>{{.Folder}}</code></p>{{end}}
+  {{else}}
+  <p class="muted">Review what this client can do. Shell access lets it run commands as the agent’s OS user, including outside the shared folders.</p>
+  {{if gt (len .Machines) 1}}
+  <form class="preset" method="post" action="/authorize">
+    <input type="hidden" name="request" value="{{.RequestID}}">
+    <label for="read-machine">Start with read access on one machine</label>
+    <div>
+      <select name="read_only" id="read-machine">
+        {{range .Machines}}<option value="{{.}}"{{if and (eq (len $.Selected) 1) ($.Checked . "read")}} selected{{end}}>{{.}}</option>{{end}}
+      </select>
+      <button type="submit">Select read only</button>
+    </div>
+  </form>
+  {{else if not .Machines}}<p class="warning">No machines are paired. <a href="/admin/pair" target="_blank" rel="noopener">Pair a machine</a> and restart the client login to select it.</p>{{end}}
+  {{end}}
+  {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="{{if .CSRF}}/admin/connect{{else}}/authorize{{end}}">
+    {{if .CSRF}}<input type="hidden" name="csrf" value="{{.CSRF}}">{{end}}
+    <input type="hidden" name="request" value="{{.RequestID}}">
+    {{range .Machines}}
+    <fieldset class="card">
+      <legend>{{.}}</legend>
+      {{$m := .}}
+      <div class="permissions">
+        {{range $.Caps}}
+        <label><input type="checkbox" name="grant" value="{{$m}}:{{.}}"{{if $.Checked $m .}} checked{{end}}> {{if $.Quickstart}}Read files and list folders{{else}}{{.}}{{end}}</label>
+        {{end}}
+      </div>
+    </fieldset>
+    {{end}}
+    {{if not .Quickstart}}
+    <fieldset class="card">
+      <legend>All current and future machines</legend>
+      <div class="permissions">
+        {{range .Caps}}
+        <label><input type="checkbox" name="grant" value="*:{{.}}"{{if $.Checked "*" .}} checked{{end}}> {{.}}</label>
+        {{end}}
+      </div>
+    </fieldset>
+    {{end}}
+    <div class="card approve">
+      {{if .CSRF}}
+      <p>Signed in on this computer. You can revoke this app under <strong>App access</strong>.</p>
+      {{else}}
+      <label for="owner-code">One-time approval code</label>
+      <p class="muted" id="code-help">{{if .Quickstart}}Press Enter in the Fleet window on this computer for a fresh code.{{else}}Run <code>fleet-relay oauth code</code> on the relay host using its database.{{end}}</p>
+      <input id="owner-code" type="password" name="code" autocomplete="off" aria-describedby="code-help" required>
+      {{end}}
+      <p><button type="submit">{{if .Quickstart}}Allow read access{{else}}Allow selected access{{end}}</button></p>
+      <button class="decline" type="submit" name="deny" value="yes" formnovalidate>Decline</button>
+    </div>
+  </form>
+</main>
+</body>
+</html>
 {{end}}

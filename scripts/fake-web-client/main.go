@@ -210,6 +210,10 @@ func approveOnce(authURL, approval, machine string, codeCh <-chan url.Values) (q
 	}()
 	opts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.Flag("headless", true),
+		// Resolve the test callback only in this browser, without editing /etc/hosts.
+		chromedp.Flag("host-resolver-rules", "MAP chatgpt.example 127.0.0.1"),
+		// Both test servers are local, even on machines with an HTTPS proxy.
+		chromedp.Flag("no-proxy-server", true),
 		chromedp.Flag("disable-gpu", true),
 		chromedp.Flag("ignore-certificate-errors", true),
 		chromedp.Flag("no-sandbox", true),
@@ -234,7 +238,7 @@ func approveOnce(authURL, approval, machine string, codeCh <-chan url.Values) (q
 		const want = values.includes(%q) ? %q : (values.find((v) => v.endsWith(":read")) || "");
 		if (!want) return "missing grant checkbox: " + values.join(",");
 		grants.forEach((el) => { el.checked = el.value === want; });
-		document.querySelector("form").submit();
+		code.form.submit();
 		return "submitted";
 	})()`, approval, keep, keep)
 	runErr := make(chan error, 1)

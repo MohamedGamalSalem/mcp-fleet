@@ -1,12 +1,14 @@
 FROM golang:1.25 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+# Optional build-only CA bundle for networks with a private package proxy.
+RUN --mount=type=secret,id=go_ca,target=/etc/ssl/certs/ca-certificates.crt go mod download
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /out/fleet-relay ./cmd/fleet-relay
 
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates \
+# Alpine ships ca-certificates-bundle, which Go uses directly.
+RUN test -s /etc/ssl/certs/ca-certificates.crt \
     && mkdir -p /data \
     && chown nobody:nobody /data
 COPY --from=build /out/fleet-relay /usr/local/bin/fleet-relay

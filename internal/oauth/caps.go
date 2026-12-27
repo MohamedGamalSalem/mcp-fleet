@@ -32,12 +32,7 @@ func KnownCap(name string) bool {
 
 // DefaultCheckedCap reports whether name starts checked on the approval page.
 func DefaultCheckedCap(name string) bool {
-	switch name {
-	case CapRead, CapWrite, CapShell, CapGit, CapTransfer:
-		return true
-	default:
-		return false
-	}
+	return name == CapRead
 }
 
 // ParseGrantSpec parses "machine=read,git".

@@ -239,7 +239,14 @@ func (s *Store) GetPending(id string) (PendingAuth, error) {
 
 // DeletePending removes a request after it has been approved or abandoned.
 func (s *Store) DeletePending(id string) error {
-	_, err := s.db.Exec(`DELETE FROM oauth_pending WHERE id = ?`, id)
+	res, err := s.db.Exec(`DELETE FROM oauth_pending WHERE id = ? AND expires_at > ?`, id, nowMS())
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
 	return err
 }
 
@@ -485,6 +492,30 @@ func (s *Store) RevokeRawOAuthToken(raw string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// ApprovedClients includes a client with an expired access token if it
+// can still refresh. Registration alone never counts as permission to read.
+func (s *Store) ApprovedClients() (map[string]bool, error) {
+	now := nowMS()
+	rows, err := s.db.Query(`
+		SELECT client_id FROM tokens WHERE client_id != '' AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+		UNION
+		SELECT client_id FROM oauth_refresh WHERE revoked_at IS NULL AND used_at IS NULL AND expires_at > ?
+	`, now, now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	clients := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		clients[id] = true
+	}
+	return clients, rows.Err()
 }
 
 // ListGrants returns OAuth access tokens (those with a client id).
