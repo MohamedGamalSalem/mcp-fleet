@@ -84,6 +84,7 @@
     <summary>How to enable a device</summary>
     <p>Use a paired, writable agent on a computer you trust. Wait for jobs to finish and stop its current agent. As a standard user on that computer, run</p>
     <pre><code>fleet-agent run --dashboard-terminal</code></pre>
+    <p>In the installed Fleet folder, use <code>./fleet-agent</code> on macOS or Linux, or <code>.\fleet-agent.exe</code> in PowerShell. If your agent uses a custom configuration, include its usual <code>--config</code> path.</p>
     <p>Keep that window open. Refresh this page, choose the device and confirm with your passkey. End the session here. Stop the agent and restart normally to turn off terminal access.</p>
     <p class="muted">Quickstart, read-only Join devices, Docker sandboxing, local approval mode and elevated accounts don’t allow this shell. Don’t weaken an existing policy to enable it.</p>
   </details>

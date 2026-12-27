@@ -4,7 +4,7 @@ The relay is the MCP resource server and its own OAuth 2.1 authorization server.
 
 Static bearer tokens stay for clients that can only send a header. They are rows in the same `tokens` table.
 
-`v0.4.0` contains the core OAuth flow. `v0.5.0` adds static-token visibility and system health to the operator dashboard. `v0.6.0` adds read-only Quickstart and narrower approval defaults. `v0.6.1` adds owner passkeys for private HTTPS dashboards.
+`v0.4.0` contains the core OAuth flow. `v0.5.0` adds static-token visibility and system health to the operator dashboard. `v0.6.0` adds read-only Quickstart and narrower approval defaults. `v0.6.1` adds owner passkeys for private HTTPS dashboards. `v0.7.0` adds a [dashboard terminal](relay.md#open-a-dashboard-terminal) for the owner. Opening it requires a fresh passkey check and explicit local opt-in. No OAuth scope or static grant can control the owner’s session. MCP shell tools and existing app permissions stay separate.
 
 ## Discovery
 

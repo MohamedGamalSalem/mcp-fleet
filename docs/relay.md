@@ -1,6 +1,6 @@
 # Connect several computers to one MCP server
 
-[Back to mcp-fleet](../README.md) · [Try one computer](quickstart.md) · [Pair a computer](#pair-a-computer) · [Connect an app](#connect-an-mcp-client)
+[Back to mcp-fleet](../README.md) · [Try one computer](quickstart.md) · [Open a terminal](#open-a-dashboard-terminal) · [Pair a computer](#pair-a-computer) · [Connect an app](#connect-an-mcp-client)
 
 A **relay** is the address your app connects to. An **agent** on each computer makes an outbound WebSocket connection to the relay at `/agent/ws`. The relay checks your app’s permissions for each tool call before sending it to the agent. No inbound port is needed on the computers running only agents.
 
@@ -10,7 +10,7 @@ If a trusted relay is already running, [open the dashboard](#sign-in-with-a-pass
 
 ## Set up a private HTTPS relay
 
-This example assumes a private Tailscale network with HTTPS certificates enabled. The computer running your MCP app, the browser you use for administration and every agent must be able to reach the relay. Keep access limited to those devices. For a public network, get help with TLS and access controls before exposing the relay.
+This example assumes a private Tailscale network with HTTPS certificates enabled. The computer running your MCP app, the browser you use for administration and every agent must be able to reach the relay. Keep access limited to those devices. Keep the relay private. Do not publish or port-forward it to the internet.
 
 [Install the command-line programs](install.md#choose-your-download) or [build from source](install.md#build-the-source) on a computer that can stay online. The examples below use Bash. Use a dedicated account for the relay. Give each agent account access only to its project folders.
 
@@ -71,9 +71,62 @@ Open **Fleet Dashboard** on a computer that has joined your relay. You can also 
 
 **Lost a device?** Use another passkey or choose **Use a one-time code** and repeat step 2. Open **Passkeys → Remove → Remove and sign out everywhere**. All dashboard sessions end. Your computers stay paired and your apps keep their existing permissions. Review **Clients** to revoke any unwanted app access.
 
-**No shortcut?** Use the bookmark or run `fleet-agent dashboard` with v0.6.1. If the agent runs under a different account, paste the trusted HTTPS address when asked. You can use a link ending in `/mcp`. Fleet opens only the dashboard address and never sends an agent token to the browser.
+**No shortcut?** Use the bookmark or run `fleet-agent dashboard` with v0.6.1 or later. If the agent runs under a different account, paste the trusted HTTPS address when asked. You can use a link ending in `/mcp`. Fleet opens only the dashboard address and never sends an agent token to the browser.
 
 Pairing a computer does not grant dashboard access. Keep all passkeys private. Each one gives full control of this relay. Connecting an MCP app still requires its own approval.
+
+## Open a dashboard terminal
+
+**On a computer you trust**, use a browser to run a shell on a paired Mac, Windows PC or Linux server, including an Oracle Linux VM. The relay and selected agent both need [v0.7.0](install.md#update-or-remove-fleet). You can leave your other agents alone.
+
+**Check the account first.** The shell can access everything the agent’s OS user can reach, including files outside shared folders and the agent’s own credentials. Use a dedicated standard account without admin or sudo rights. Keep secrets out of commands. The relay handles keystrokes and screen output in transit.
+
+### 1. Check your private connection
+
+Use [direct HTTPS](#set-up-a-private-https-relay) to the relay’s DNS name. Both the browser and agent need access. List their private addresses individually with `--allow` and restrict the network to your devices. A reverse proxy can serve the regular dashboard, but Terminal requires a direct connection. Never disable certificate checks or expose the listener publicly.
+
+[Set up a passkey](#sign-in-with-a-passkey) once if needed. If you used a one-time code or were signed in before upgrading, log out and choose **Sign in with a passkey**. Use your phone, security key or synced passkey on any trusted browser that can reach the relay.
+
+### 2. Enable only the computer you want to control
+
+Use an already paired, writable agent. **Quickstart and Join stay read-only.** Keep existing protections in place. If you need a separate writable device, review wildcard grants first. Apps with access to all machines may also have rights on future devices. Use [manual pairing](#manual-pairing-and-v050) with a different standard account, device name, empty working folder and configuration. Skip the normal start step and use the command below.
+
+Wait for running jobs to finish. Stop the existing agent first. For a Fleet user service, use `fleet-agent service stop`. For a foreground agent, press Ctrl+C in its own window. Start the agent on **that device** for this run only.
+
+```sh
+fleet-agent run --dashboard-terminal
+```
+
+If you used a custom config, add `--config "/path/to/agent/state/agent.json"`. If you used the desktop installer, open a terminal in the [program folder](install.md#where-to-find-fleet-next-time). Use `./fleet-agent run --dashboard-terminal` on macOS or Linux and `.\fleet-agent.exe run --dashboard-terminal` in Windows PowerShell.
+
+Keep that window open. The flag is never saved to the agent configuration or installed service. Read-only, local approval, Docker sandbox and elevated processes reject it.
+
+### 3. Choose a device and confirm
+
+1. Open **Fleet Dashboard** or visit your relay’s `/admin` page. Choose **Terminal → Refresh devices**.
+2. Select the correct device. Click **Open terminal** and confirm again with your owner passkey. You can also open Terminal from a device’s details.
+3. Try `pwd` on macOS or Linux, or `cd` in Windows Command Prompt. You start in the first shared folder.
+4. Select **End session**. To turn off access on that machine, stop its foreground agent and restart without the flag, or use `fleet-agent service start` to resume its usual user service.
+
+![Terminal ready to ask for a passkey before opening a shell on the selected demo device](../assets/terminal-ready.png)
+
+### On a phone or keyboard
+
+<img src="../assets/terminal-mobile.png" width="330" alt="Phone view of a Fleet shell on a demo Linux device with Ctrl+C, Esc, Tab, arrow and Enter buttons below the output.">
+
+Use the buttons under the shell for special keys. On a keyboard, Shift+Tab moves to **End session** and Ctrl+Shift+↓ moves to the terminal keys. **Clear screen** clears the display. Use **End session** to disconnect.
+
+### If a device is unavailable
+
+| What you see | What to check |
+| --- | --- |
+| No Terminal tab | Use the standalone v0.7.0 relay at its configured HTTPS hostname. Local Quickstart only shares files. |
+| Use a private connection | Check the relay’s own TLS certificate, private listener, DNS name, port and private-only `--allow` entries. Check both devices’ network access. |
+| Read-only or Terminal off | Check the agent version and how it was started. Only the foreground process with explicit opt-in offers Terminal. |
+| Offline or paused | Check the agent on the target device and confirm the owner still intends to allow access. Refresh devices after it reconnects. |
+| Session ended | Open a new session and confirm again. The shell closes after 2 minutes without input, 15 minutes total or loss of contact. |
+
+[Security, timeouts and cancellation](reference.md#dashboard-terminal) · [Watch the demo](../assets/terminal.gif)
 
 ## Pair a computer
 

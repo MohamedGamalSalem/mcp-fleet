@@ -34,6 +34,11 @@
 - Passkeys support owner sign-in on a standalone HTTPS relay. The owner can remove a lost passkey and end every dashboard session. A one-time code remains available for recovery.
 - Source builds use Go 1.26.12 or newer, including current standard-library security fixes. Desktop downloads include the compiled programs.
 
+## v0.7.0
+
+- [Dashboard Terminal](docs/relay.md#open-a-dashboard-terminal) opens a shell on an eligible Mac, Windows PC or Linux server after owner sign-in and a fresh passkey check.
+- Agents opt in locally for one run. Quickstart, Join and app permissions stay unchanged. Session expiry, revocation and redacted audit records apply independently of MCP interactive sessions.
+
 ## Next
 
 - **P2P or LAN file transfer.** `transfer_file` accepts only `mode=relay`. A future mode can negotiate a direct path while keeping the relay on the signaling path.

@@ -1,8 +1,8 @@
-# mcp-fleet configuration and CLI reference
+# MCP Fleet configuration and CLI reference
 
 [Back to mcp-fleet](../README.md) · [Quickstart](quickstart.md) · [Manual setup](install.md) · [Private relay](relay.md)
 
-This reference covers [v0.6.1](install.md), including the desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
+This reference covers [v0.7.0](install.md), including the [dashboard terminal](#dashboard-terminal), desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
 
 - [Relay commands](#fleet-relay) and [agent commands](#fleet-agent)
 - [Agent configuration](#agent-configuration), [services](#service-behavior) and [limits](#limits)
@@ -36,7 +36,7 @@ The examples assume the [command-line programs](install.md#choose-your-download)
 | `catalog hide` / `catalog show` | `--name`, `--file`, `--db` |
 | `catalog alias` / `catalog unalias` | alias takes `--name` and `--as`, unalias takes `--as`, both take `--file` and `--db` |
 
-The standalone relay’s HTTP routes include `POST/GET/DELETE /mcp`, `GET /healthz`, `POST /api/v1/enroll`, `GET/POST /api/v1/pair`, `GET /agent/ws`, `GET /admin`, `GET/POST /admin/pair`, the OAuth discovery routes, `/authorize`, `/token`, `/register`, and `/revoke`.
+The standalone relay’s HTTP routes include `POST/GET/DELETE /mcp`, `GET /healthz`, `POST /api/v1/enroll`, `GET/POST /api/v1/pair`, `GET /agent/ws`, `GET/POST /admin`, `GET/POST /admin/pair`, the OAuth discovery routes, `/authorize`, `/token`, `/register`, and `/revoke`.
 
 When building the Docker image behind a private package proxy, you can supply a CA bundle with `docker build --secret id=go_ca,src=/path/to/bundle.pem -t mcp-fleet .`. Only the Go dependency download uses it.
 
@@ -51,7 +51,7 @@ A name matches `[A-Za-z0-9][A-Za-z0-9_-]{0,63}`. `--machines '*'` allows every c
 | `doctor` | `--config PATH`. Checks folders, file permissions, TLS settings and the public health endpoint without sending the machine credential. It does not test live agent authentication. |
 | `report-system on` / `off` | `--config PATH`. Saves a choice for the next agent start. |
 | `enroll` | `--run` (start in foreground after pairing), `--read-only` (enforce file reads, listing and search only), `--report-system` (persist opt-in), `--relay` (HTTP or HTTPS base URL), `--name`, `--root` (repeatable), `--code` (optional pre-shared enrollment code), `--config`, `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable HTTP or HTTPS origin), `--computer-use`, `--docker-sandbox`, `--docker-image` (default `alpine:3.22`), `--docker-network` (default `none`), `--tls-cert` and `--tls-key` (client certificate), `--tls-ca` (PEM CA for the relay certificate) |
-| `run` | `--config`, `--report-system` or `--report-system=false` (override this run), `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable), `--computer-use` |
+| `run` | `--config`, `--dashboard-terminal` (opt in for this run only), `--report-system` or `--report-system=false` (override this run), `--approval`, `--no-keep-awake`, `--browser-origin` (repeatable), `--computer-use` |
 | `service install` | `--config`, writes and loads a user-level systemd unit, launchd agent, or Windows logon task |
 | `service start` / `stop` / `restart` | Controls the installed service or task for the current OS account |
 | `service uninstall` | Removes the installed service or task |
@@ -99,6 +99,18 @@ With `require_approval` or `fleet-agent run --approval`, file writes and edits, 
 
 `keep_awake` defaults to on. `--no-keep-awake` or `"keep_awake": false` lets the computer sleep while commands and jobs run.
 
+## Dashboard terminal
+
+[Open a terminal](relay.md#open-a-dashboard-terminal) as the relay owner. The dashboard uses the existing `/admin` handler and authenticated `/agent/ws` connection. No extra port or MCP tool is added.
+
+- **Local opt-in.** Start a writable, manually enrolled agent with `fleet-agent run --dashboard-terminal` as a dedicated standard user. This setting is absent from saved configurations and installed services. Quickstart, read-only devices, Docker sandbox, local approval, root and elevated Windows processes cannot opt in. Older agents stay ineligible.
+- **Network.** Use direct TLS on the configured HTTPS DNS origin, with the same host and port and an explicit private-only `--allow` list. Use individual addresses on loopback, a protected private LAN or a private overlay such as Tailscale. Both browser and agent must qualify. Public sources, unrestricted listeners without an allow list and forwarded requests cannot start a terminal. Keep access controls at the network boundary too. Never publish the relay through a tunnel or reverse proxy for this feature.
+- **Owner verification.** Sign in with a passkey. Each activation needs another user-verified WebAuthn assertion for the selected device connection within two minutes. A code-only login, OAuth token, machine credential or static bearer token cannot open this shell. The relay checks the exact origin, session and CSRF token. The tab holds its ticket in memory. Terminal sessions are separate from MCP `session_*` and `shell` grants.
+- **Account access.** The shell starts in the first allowed root. That directory and the file denylist do **not** confine commands. Even a standard user may be able to read the agent configuration, other credentials or private files. The dashboard does not filter individual commands or request elevation. Use a dedicated account without admin rights, sudo, access to privileged sockets or sensitive files. Never type credentials into Terminal.
+- **Console.** macOS and Linux use an interactive Bash without profile or rc files when available, otherwise `/bin/sh`. Linux applies `no_new_privs` to the shell and descendants. Windows uses the system `cmd.exe /D` in a pseudoconsole (ConPTY). The agent passes a limited environment. Some programs may need a full path.
+- **Audit.** Fleet records lifecycle events such as `terminal_open`, `terminal_exit` and `terminal_stop` with device and outcome. It does not record keystrokes, screen contents or session tickets in the audit log. The relay processes this data in memory. The operating system, programs you run and browser extensions may keep their own records.
+- **Disconnect and revoke.** End session stops the shell. Closing or reloading the tab asks the relay to stop it. A short network interruption can retry in the same tab while the connection remains valid. New agent connections require new verification. Expiry, logout, passkey removal, pausing, renaming or revoking the machine also invalidate the session. The relay and agent enforce their own timeouts. Detached work can outlive a terminal, so check the target machine after an interruption. To disable new sessions, stop the agent and restart it without the flag.
+
 ## Service behavior
 
 `fleet-agent service install` starts the agent at login and configures it to restart after a crash. It writes a systemd user unit on Linux, a launchd agent on macOS, or a logon-triggered scheduled task on Windows.
@@ -113,6 +125,9 @@ The installer writes to `FLEET_PREFIX` when it is set, otherwise to `/usr/local/
 
 | Item | Value |
 | --- | --- |
+| dashboard terminal | one per device, up to 15 minutes or earlier owner login expiry |
+| terminal inactivity | 2 minutes without input or 20 seconds without contact |
+| terminal I/O | 8 KiB per input, 64 KiB per read, 256 KiB rolling output on the agent |
 | `run_command` timeout | default 60 seconds, maximum 600 seconds |
 | `start_job` timeout | `0` means none, maximum 86400 seconds |
 | `write_file` body | 1 MiB |
@@ -269,7 +284,7 @@ Do not place owner credentials, the relay database, TLS private keys, or unrelat
 | No browser appeared | Open the dashboard address printed in the Fleet window. On macOS or Windows, check that you extracted the whole archive. |
 | The code was rejected | Press Enter in the local Fleet window for a fresh sign-in code. Pairing a different device uses a separate code from Join Fleet. |
 | Port 8787 is busy | Check for another Fleet window. Use `fleet-relay quickstart --port 0` to pick an available port and copy the new address. |
-| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.6.1 programs](install.md) to use the guided flow. |
+| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.7.0 programs](install.md) to use the guided flow. |
 | Passkey sign-in is missing | Open the relay’s configured HTTPS hostname and port in a modern browser. [Save a passkey](relay.md#sign-in-with-a-passkey) after your first owner login. Quickstart always uses the Fleet window’s code. |
 | A joined device is offline | Run `fleet-agent doctor` with the same `--config` if needed. Check the device on the relay dashboard. Use **Join Fleet** again to reconnect. |
 | `fleet-relay` or `fleet-agent` is not found | Run `export PATH="$HOME/.local/bin:$PATH"` in that terminal and add the same directory to your shell profile for independent terminals. Source builds use `$HOME/mcp-fleet-demo/bin`. |

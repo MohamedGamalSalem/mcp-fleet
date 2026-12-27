@@ -55,6 +55,7 @@ archives:
     ids: [fleet-relay, fleet-agent]
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.txt
       - README.md
       - llms.txt
       - assets/logo.png
@@ -65,6 +66,10 @@ archives:
       - assets/local-workspace.png
       - assets/app-access.png
       - assets/passkey-login.png
+      - assets/terminal.gif
+      - assets/terminal.png
+      - assets/terminal-mobile.png
+      - assets/terminal-ready.png
       - docs/quickstart.md
       - docs/install.md
       - docs/relay.md
@@ -73,6 +78,7 @@ archives:
       - docs/testing/e2e-quickstart.md
       - docs/testing/e2e-v0.6.0.md
       - docs/testing/e2e-v0.6.1.md
+      - docs/testing/e2e-v0.7.0.md
       - src: "scripts/launch/{{ .Os }}/*"
         strip_parent: true
         info:
@@ -103,6 +109,7 @@ archives:
     formats: [zip]
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.txt
       - src: "scripts/launch/START HERE.txt"
         strip_parent: true
       - src: "scripts/launch/darwin/*.command"
@@ -137,6 +144,7 @@ archives:
     formats: [zip]
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.txt
       - src: "scripts/launch/START HERE.txt"
         strip_parent: true
       - src: "scripts/launch/windows/*.cmd"
@@ -171,6 +179,7 @@ archives:
     formats: [tar.gz]
     files:
       - LICENSE
+      - THIRD_PARTY_NOTICES.txt
       - src: "scripts/launch/START HERE.txt"
         strip_parent: true
       - src: "scripts/launch/linux/*.sh"
@@ -210,9 +219,13 @@ changelog:
 release:
   name_template: "MCP Fleet {{ .Tag }}"
   header: |
-    ## Open Fleet from any of your devices
+    ## Open a remote terminal in Fleet Dashboard
 
-    **Already using a private relay?** Upgrade the relay first, then [set up a passkey](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/relay.md#sign-in-with-a-passkey) with one owner sign-in. Use **Fleet Dashboard** or bookmark your private HTTPS address. Sign in with your screen lock, phone or security key. Existing v0.6.0 agents can stay connected after the relay restarts.
+    Choose a paired Mac, Windows PC or Linux server, click **Open terminal** and confirm with your passkey. Check a build, use Git and end the session in your browser. Your AI apps keep their existing permissions.
+
+    **Already running Fleet?** [Upgrade the private relay and selected agent](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/install.md#upgrade-a-private-relay-for-terminal). Use [direct private HTTPS and a passkey](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/relay.md#open-a-dashboard-terminal). Start a writable agent locally with `fleet-agent run --dashboard-terminal` as a dedicated standard user. The shell can reach anything that user can access, even outside shared folders.
+
+    **Terminal is off by default.** Quickstart and Join stay read-only. An owner sign-in and a fresh passkey check are required for each new shell. [Watch the 9-second demo](https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/{{ .Tag }}/assets/terminal.gif) · [Phone screenshot](https://raw.githubusercontent.com/MohamedGamalSalem/mcp-fleet/{{ .Tag }}/assets/terminal-mobile.png) · [Test report](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/testing/e2e-v0.7.0.md)
 
     ## Download MCP Fleet
 
