@@ -57,7 +57,8 @@ if [[ -n "$CHROME_BIN" ]]; then
   if ! node -e 'require.resolve("playwright-core")' >/dev/null 2>&1; then
     npm install --prefix "$RUN/webauthn" --no-audit --no-fund --no-save --ignore-scripts playwright-core@1.62.1
   fi
-  CHROME_BIN="$CHROME_BIN" NODE_PATH="$RUN/webauthn/node_modules${NODE_PATH:+:$NODE_PATH}" \
+  export CHROME_BIN
+  NODE_PATH="$RUN/webauthn/node_modules${NODE_PATH:+:$NODE_PATH}" \
     node scripts/test-passkeys.cjs "$RELAY" "$AGENT"
 elif [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
   echo "Chrome is required for the dashboard check in CI" >&2

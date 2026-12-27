@@ -235,6 +235,11 @@ func approveOnce(authURL, approval, machine, home string, codeCh <-chan url.Valu
 		chromedp.Flag("disable-dev-shm-usage", true),
 		chromedp.WSURLReadTimeout(45*time.Second),
 	)
+	// Use the same sandbox-capable browser as the passkey test. Automatic
+	// discovery can prefer an unpackaged headless shell on hosted runners.
+	if chrome := os.Getenv("CHROME_BIN"); chrome != "" {
+		opts = append(opts, chromedp.ExecPath(chrome))
+	}
 	allocCtx, allocCancel := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer allocCancel()
 	ctx, cancel := chromedp.NewContext(allocCtx)
@@ -436,8 +441,8 @@ func runInspector(resource, access, caFile string) error {
 	defer cancel()
 	// Keep credentials out of npm's command arguments and debug log.
 	cmd := exec.CommandContext(ctx, "npx", "-y", "--package=@modelcontextprotocol/inspector@2.21.0", "--call",
-		`mcp-inspector --cli "$FLEET_TEST_RESOURCE" --method tools/list --transport http --header "Authorization: Bearer $FLEET_TEST_ACCESS"`)
-	cmd.Env = append(os.Environ(), "NODE_EXTRA_CA_CERTS="+caFile, "FLEET_TEST_RESOURCE="+resource, "FLEET_TEST_ACCESS="+access)
+		`NODE_EXTRA_CA_CERTS="$FLEET_TEST_CA" mcp-inspector --cli "$FLEET_TEST_RESOURCE" --method tools/list --transport http --header "Authorization: Bearer $FLEET_TEST_ACCESS"`)
+	cmd.Env = append(os.Environ(), "FLEET_TEST_CA="+caFile, "FLEET_TEST_RESOURCE="+resource, "FLEET_TEST_ACCESS="+access)
 	out, err := cmd.Output()
 	if err != nil {
 		return fmt.Errorf("inspector execution: %w", err)
