@@ -25,10 +25,13 @@ async function test(relay, dir) {
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
     "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert], {stdio: "ignore"});
 
+  // Optional local upgrade check with an independently verified v0.6.1 binary.
+  // Both versions use only the disposable database, profile and certificate.
+  const previous = process.env.FLEET_TEST_PREVIOUS_RELAY;
   let server;
   const relayLogs = [];
-  async function start() {
-    server = spawn(relay, ["serve", "--listen", "127.0.0.1:" + port, "--public-url", origin,
+  async function start(exe = relay) {
+    server = spawn(exe, ["serve", "--listen", "127.0.0.1:" + port, "--public-url", origin,
       "--tls-cert", cert, "--tls-key", key, "--allow", "127.0.0.1", "--db", db], {stdio: ["ignore", "ignore", "pipe"]});
     server.stderr.on("data", chunk => relayLogs.push(chunk));
     const ca = fs.readFileSync(cert);
@@ -105,7 +108,7 @@ async function test(relay, dir) {
     await page.getByRole("heading", {name:"Fleet overview"}).waitFor();
   }
   try {
-    await start();
+    await start(previous || relay);
     const first = await client(1180);
     const {page} = first;
     await page.goto(origin);
@@ -128,6 +131,11 @@ async function test(relay, dir) {
     assert(credentials[0].isResidentCredential);
     assert.equal(credentials[0].rpId, "localhost");
     console.log("PASS first owner code, discoverable passkey, dashboard layout");
+    if (previous) {
+      await stop();
+      await start();
+      await page.reload();
+    }
     await page.getByRole("link", {name:"Terminal", exact:true}).click();
     await page.getByText("A code alone", {exact:false}).waitFor();
     assert.equal(await page.locator("#open-terminal").count(), 0);
@@ -159,6 +167,19 @@ async function test(relay, dir) {
     await page.reload();
     await signIn(page);
     await fits(page, "devices");
+    if (previous) {
+      await stop();
+      await start(previous);
+      await page.goto(origin + "/admin");
+      await page.getByRole("button", {name:"Log out", exact:true}).click();
+      await signIn(page);
+      await stop();
+      await start();
+      await page.goto(origin + "/admin?view=terminal");
+      await page.getByText("A code alone", {exact:false}).waitFor();
+      assert.equal(await page.locator("#open-terminal").count(), 0);
+      console.log("PASS upgrade and rollback with original passkey, old owner session needs fresh verification");
+    }
     await page.getByRole("button", {name:"Log out", exact:true}).click();
     await page.goto(origin + "/admin/pair");
     await page.getByRole("button", {name:"Sign in with a passkey"}).click();
