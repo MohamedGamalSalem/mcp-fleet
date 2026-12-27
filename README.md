@@ -2,7 +2,21 @@
 
 **Ask Codex to search a folder on your laptop from your desktop.** mcp-fleet is a self-hosted Model Context Protocol (MCP) server. It gives AI apps one address for your macOS, Windows and Linux computers.
 
-**[Try locally](#quickstart)** · [Stable v0.5.0](#manual-setup) · [Add computers](#private-multi-machine-setup)
+## Download v0.6.0
+
+**Choose your computer.** Fleet picks the right version for 64-bit Intel, AMD or ARM, including Apple silicon. No Go, Git or administrator account needed.
+
+| Get MCP Fleet | Open the extracted **MCP Fleet** folder |
+| --- | --- |
+| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+
+**Install Fleet** opens the dashboard and adds **Start Fleet** for next time. Just trying it? Open **Start Fleet** in the extracted folder to skip installation. [Where to find Fleet](docs/install.md#install-for-just-your-account) · [Checksums](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/checksums.txt)
+
+These builds lack Apple notarization and a Windows publisher signature. If your system blocks a file, keep its protections on and [check the download](docs/install.md#verify-a-download).
+
+[Try the sample](#quickstart) · [Add computers](#private-multi-machine-setup) · [Upgrade](docs/install.md#update-or-remove-fleet)
 
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="assets/quickstart.gif">
@@ -13,13 +27,7 @@
 
 ## Quickstart
 
-**Try the preview with a sample file.** Use a local MCP app such as Codex. With [Go 1.25+](https://go.dev/dl/) installed, run this in Terminal or PowerShell. The first run can take a few minutes.
-
-```sh
-go run github.com/MohamedGamalSalem/mcp-fleet/cmd/fleet-relay@34b7d6727f7b quickstart --open
-```
-
-Already have a [packaged preview](docs/quickstart.md#from-a-packaged-preview)? Open **Start Fleet** instead of running the command.
+Use a local MCP app such as Codex. Fleet starts with a sample file, so you can try it without sharing your own documents.
 
 1. **Sign in.** Leave the Fleet window open. Copy the one-time code from that window into the Fleet page in your browser.
 2. **Connect your app.** Review the starter folder and click **Copy address**. In Codex, open **Settings → MCP servers**, add `fleet-local`, choose **Streamable HTTP** and paste the address.
@@ -31,7 +39,7 @@ Paste this into your app.
 
 The sample says **“Your read-only connection works.”** Look for `read_file` under **Activity**. To try your own file, use **Open folder** and add a copy.
 
-[Source ZIP](docs/quickstart.md#from-the-source-zip) · [Codex CLI](docs/quickstart.md#codex-cli) · [Help](#troubleshooting)
+[Step-by-step guide](docs/quickstart.md) · [Codex CLI](docs/quickstart.md#codex-cli) · [Help](#troubleshooting)
 
 ## Security
 
@@ -53,21 +61,15 @@ Quickstart runs only on this computer. Approved apps can read and search the sta
 
 ### Add another computer
 
-Open **Pair** on your private relay. On the other computer, run the preview agent with Go 1.25+.
-
-```sh
-go run github.com/MohamedGamalSalem/mcp-fleet/cmd/fleet-agent@34b7d6727f7b join
-```
-
-Paste the relay address. Choose a name and folder, then confirm. Refresh **Pair**, check the device name and enter its code within 10 minutes. Leave the agent running. It enforces read-only access. [Pairing guide](docs/relay.md#pair-a-computer)
+Open **Pair** on your private relay. On the other computer, [download Fleet](#download-v060), extract the folder and open **Join Fleet**. Paste the relay address. Choose a name and folder, then confirm. Refresh **Pair**, check the device name and enter its code within 10 minutes. Leave the agent running. It enforces read-only access. [Pairing guide](docs/relay.md#pair-a-computer)
 
 <a id="changes-since-v040"></a>
 
 ## Manual setup
 
-[Download stable v0.5.0](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0) and follow the [installation guide](docs/install.md). This version uses separate relay and agent programs. The `quickstart` and `join` commands require the preview.
+Running a private server or automating installation? Use the [v0.6.0 command-line downloads](docs/install.md#choose-your-download) and follow the [standalone relay and agent guide](docs/install.md#run-the-relay-and-agent). Developers can [build from source](docs/install.md#build-the-source).
 
-**Before approving in v0.5.0**, clear the preselected write, shell, Git and transfer permissions. Leave only `read` on the intended machine checked. A shell can reach files outside shared folders using the agent’s OS account. [Permission boundaries](docs/reference.md#sandbox-boundaries)
+**Upgrading from v0.5.0?** Review existing app permissions. They stay in place when you upgrade. New approvals start with `read` on one available machine or nothing selected if there are several. [Permission boundaries](docs/reference.md#sandbox-boundaries)
 
 ## Connect any MCP client
 
@@ -77,7 +79,7 @@ Add Fleet as an MCP server using **Streamable HTTP** and **OAuth**. The default 
 
 - **No browser?** Open the dashboard address in the terminal.
 - **Code expired?** Press Enter in the Quickstart terminal for a fresh code.
-- **Port busy?** Add `--port 0` to the Quickstart command and copy the new address.
+- **Port busy?** Stop another running copy of Fleet or [choose a free port](docs/quickstart.md#other-folders-and-ports).
 
 [More help with sign-in, pairing and offline devices](docs/reference.md#troubleshooting)
 
@@ -123,5 +125,5 @@ Quickstart offers `list_machines`, `search_tools`, `list_dir`, `read_file` and `
 ## Configuration and CLI reference
 
 - [Commands, agent settings and limits](docs/reference.md) · [Changes since v0.4.0](docs/reference.md#changes-since-v040)
-- [Quickstart tests](docs/testing/e2e-quickstart.md) · [v0.5.0 tests](docs/testing/e2e-v0.5.0.md) · [Roadmap](ROADMAP.md)
+- [v0.6.0 tests](docs/testing/e2e-v0.6.0.md) · [Quickstart tests](docs/testing/e2e-quickstart.md) · [v0.5.0 tests](docs/testing/e2e-v0.5.0.md) · [Roadmap](ROADMAP.md)
 - [Contributing](docs/reference.md#contributing) · [Guide for AI tools](llms.txt) · [MIT license](LICENSE)

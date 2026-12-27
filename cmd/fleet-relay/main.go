@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/MohamedGamalSalem/mcp-fleet/internal/desktop"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/oauth"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/relay"
 	"github.com/MohamedGamalSalem/mcp-fleet/internal/store"
@@ -25,6 +26,23 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "install":
+		if len(os.Args) > 3 || (len(os.Args) == 3 && os.Args[2] != "--open") {
+			fmt.Fprintln(os.Stderr, "usage: fleet-relay install [--open]")
+			os.Exit(2)
+		}
+		dir, err := desktop.Install()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Could not install Fleet: %v\nYou can still use Start Fleet from the extracted folder.\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Fleet installed for this user in %s\nOpen Start Fleet next time.\n", dir)
+		if len(os.Args) == 3 {
+			if err := quickstart([]string{"--open"}); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+		}
 	case "quickstart":
 		if err := quickstart(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -84,6 +102,7 @@ func usage() {
 	fmt.Fprintf(os.Stderr, `mcp-fleet relay %s
 
 Usage:
+  fleet-relay install [--open]
   fleet-relay quickstart [--open] [--root DIR] [--port 8787] [--report-system]
   fleet-relay serve [--listen 127.0.0.1:8787] [--db data/fleet.db] [--catalog data/catalog.json] [--public-url https://host] [--tls-cert file] [--tls-key file] [--client-ca file] [--allow CIDR]
   fleet-relay token create --name NAME --machines a,b|--machines '*' [--ttl 24h] [--grant machine=read,git]

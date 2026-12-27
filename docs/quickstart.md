@@ -1,40 +1,24 @@
 # Read a file on this computer
 
-[Back to mcp-fleet](../README.md) · [Connect more computers](relay.md) · [I downloaded v0.5.0](install.md)
+[Back to mcp-fleet](../README.md) · [Connect more computers](relay.md) · [Verify, update or uninstall](install.md)
 
-Quickstart is part of the source preview. It runs one relay and one local device together. You can try it with the sample README before giving an app any of your own files.
+Quickstart opens a private workspace on this computer. Try the sample README with an MCP app such as Codex before sharing your own files. You don’t need Go, Git, a Fleet account or an administrator password.
 
 ## Start Fleet
 
-Choose **one** of these paths.
+Download **v0.6.0** and extract the whole folder. Each download works with both Intel/AMD and ARM 64-bit computers.
 
-### From a terminal
-
-Install [Go 1.25 or newer](https://go.dev/dl/). Open Terminal on macOS, PowerShell on Windows or a Linux terminal and run this line. It uses a [specific preview commit](https://github.com/MohamedGamalSalem/mcp-fleet/tree/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c) so you can check the code before running it.
-
-```sh
-go run github.com/MohamedGamalSalem/mcp-fleet/cmd/fleet-relay@34b7d6727f7b quickstart --open
-```
-
-Go downloads dependencies on the first run. If Go asks for Git, use the source ZIP below or [install Git](https://git-scm.com/downloads). No Fleet account or background service is required.
-
-### From the source ZIP
-
-[Download the preview source](https://github.com/MohamedGamalSalem/mcp-fleet/archive/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c.zip), extract it and open a terminal in the folder that contains `go.mod`. This also works from a checkout of the preview. With Go 1.25 or newer, run the following command.
-
-```sh
-go run ./cmd/fleet-relay quickstart --open
-```
-
-### From a packaged preview
-
-If you already have a preview bundle containing **Start Fleet** and the Fleet binaries, extract the entire archive and keep the files together. The source ZIP contains unbuilt code. [Stable v0.5.0](install.md) uses manual setup.
-
-| System | Open after extracting |
+| Get MCP Fleet | Open the extracted **MCP Fleet** folder |
 | --- | --- |
-| macOS | `Start Fleet.command` |
-| Windows | `Start Fleet.cmd` |
-| Linux | Run `Start Fleet.sh` in a terminal. If your file manager opens a text editor, run `sh "Start Fleet.sh"` in the extracted folder. |
+| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.6.0/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+
+**Install Fleet** adds shortcuts for your user and starts Quickstart. Next time, open **Start Fleet** from the Windows Start menu, the Linux applications menu or **Home → Applications → MCP Fleet** in Finder. Fleet runs only when you open it.
+
+**Want to try it first?** Run **Start Fleet** from the extracted folder. Keep that folder together if you plan to use it again. On Linux, you can open a terminal in the folder and run `sh "Start Fleet.sh"`.
+
+These builds lack Apple notarization and a Windows publisher signature. If your system blocks a file, keep its protections on and [check the download](install.md#verify-a-download).
 
 ## Connect the app
 
@@ -84,7 +68,7 @@ The file begins with **Welcome to Fleet** and says **Your read-only connection w
 
 ## Other folders and ports
 
-Append these options to the command you used to start Fleet.
+For advanced settings, stop Fleet, open a terminal in the [installed program folder](install.md#install-for-just-your-account) and run `./fleet-relay quickstart --open` (Windows PowerShell uses `.\fleet-relay.exe quickstart --open`). Append any of the options below. For a busy port, try `./fleet-relay quickstart --open --port 0`.
 
 | Option | Effect |
 | --- | --- |

@@ -48,6 +48,15 @@ RELAY=$RUN/bin/fleet-relay
 AGENT=$RUN/bin/fleet-agent
 DB=$RUN/fleet.db
 
+echo "== per-user desktop installation =="
+desktop="$RUN/Desktop test"
+XDG_DATA_HOME="$desktop" "$RELAY" install
+cmp "$RELAY" "$desktop/mcp-fleet/desktop/fleet-relay"
+cmp "$AGENT" "$desktop/mcp-fleet/desktop/fleet-agent"
+grep -F 'fleet-relay" quickstart --open' "$desktop/applications/mcp-fleet-start.desktop"
+grep -F 'fleet-agent" join' "$desktop/applications/mcp-fleet-join.desktop"
+XDG_DATA_HOME="$desktop" "$RELAY" install
+
 echo "== plain relay =="
 "${TMUX[@]}" new-session -d -s e2e-relay -- bash -c "exec $RELAY serve --listen 127.0.0.1:8787 --db $DB > $LOG/relay.log 2>&1"
 for _ in 1 2 3 4 5 6 7 8 9 10; do

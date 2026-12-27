@@ -5,8 +5,8 @@ if [ ! -t 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${FLEET_TERM
   export FLEET_TERMINAL=1
   for terminal in x-terminal-emulator gnome-terminal konsole xterm; do
     if command -v "$terminal" >/dev/null 2>&1; then
-      if [ "$terminal" = gnome-terminal ]; then exec "$terminal" -- "$0"; fi
-      exec "$terminal" -e "$0"
+      if [ "$terminal" = gnome-terminal ]; then exec "$terminal" -- "$0" "$@"; fi
+      exec "$terminal" -e "$0" "$@"
     fi
   done
 fi
@@ -18,7 +18,9 @@ if [ -d bin/amd64 ]; then
     *) echo "This download requires a 64-bit Intel, AMD or ARM computer." >&2; exit 1 ;;
   esac
 fi
-if ! ./fleet-relay quickstart --open; then
+action=quickstart
+if [ "${1:-}" = "--install" ]; then action=install; fi
+if ! ./fleet-relay "$action" --open; then
   printf '\nPress Enter to close. '
   read -r answer || true
   exit 1

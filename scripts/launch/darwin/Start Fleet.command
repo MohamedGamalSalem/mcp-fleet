@@ -8,7 +8,9 @@ if [ -d bin/amd64 ]; then
     *) echo "This download requires a 64-bit Intel, AMD or ARM computer." >&2; exit 1 ;;
   esac
 fi
-if ! ./fleet-relay quickstart --open; then
+action=quickstart
+if [ "${1:-}" = "--install" ]; then action=install; fi
+if ! ./fleet-relay "$action" --open; then
   printf '\nPress Enter to close. '
   read -r answer || true
   exit 1

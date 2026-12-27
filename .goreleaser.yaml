@@ -70,6 +70,7 @@ archives:
       - docs/reference.md
       - docs/oauth.md
       - docs/testing/e2e-quickstart.md
+      - docs/testing/e2e-v0.6.0.md
       - src: "scripts/launch/{{ .Os }}/*"
         strip_parent: true
         info:
@@ -92,6 +93,109 @@ archives:
       - goos: windows
         formats: [zip]
 
+  # Portable downloads use the same prebuilt programs as the CLI archives.
+  - id: desktop-darwin
+    meta: true
+    name_template: "MCP-Fleet-macOS"
+    wrap_in_directory: "MCP Fleet"
+    formats: [zip]
+    files:
+      - LICENSE
+      - src: "scripts/launch/START HERE.txt"
+        strip_parent: true
+      - src: "scripts/launch/darwin/*.command"
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_darwin_amd64*/fleet-relay"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_darwin_amd64*/fleet-agent"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_darwin_arm64*/fleet-relay"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_darwin_arm64*/fleet-agent"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+
+  - id: desktop-windows
+    meta: true
+    name_template: "MCP-Fleet-Windows"
+    wrap_in_directory: "MCP Fleet"
+    formats: [zip]
+    files:
+      - LICENSE
+      - src: "scripts/launch/START HERE.txt"
+        strip_parent: true
+      - src: "scripts/launch/windows/*.cmd"
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_windows_amd64*/fleet-relay.exe"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_windows_amd64*/fleet-agent.exe"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_windows_arm64*/fleet-relay.exe"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_windows_arm64*/fleet-agent.exe"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+
+  - id: desktop-linux
+    meta: true
+    name_template: "MCP-Fleet-Linux"
+    wrap_in_directory: "MCP Fleet"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - src: "scripts/launch/START HERE.txt"
+        strip_parent: true
+      - src: "scripts/launch/linux/*.sh"
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_linux_amd64*/fleet-relay"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_linux_amd64*/fleet-agent"
+        dst: bin/amd64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-relay_linux_arm64*/fleet-relay"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+      - src: "dist/fleet-agent_linux_arm64*/fleet-agent"
+        dst: bin/arm64
+        strip_parent: true
+        info:
+          mode: 0755
+
 checksum:
   name_template: checksums.txt
 
@@ -100,3 +204,26 @@ snapshot:
 
 changelog:
   use: git
+
+release:
+  name_template: "MCP Fleet {{ .Tag }}"
+  header: |
+    ## Download MCP Fleet
+
+    Choose your operating system. Each file includes 64-bit Intel/AMD and ARM programs. No Go, Git or administrator account needed.
+
+    | Get MCP Fleet | Open the extracted **MCP Fleet** folder |
+    | --- | --- |
+    | [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/{{ .Tag }}/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+    | [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/{{ .Tag }}/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+    | [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/{{ .Tag }}/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+
+    **Install Fleet** adds shortcuts for your user and opens the dashboard. Next time choose **Start Fleet**. To try it without installing, open **Start Fleet** directly from the extracted folder.
+
+    Keep the Fleet window open. Sign in with its one-time code, copy the MCP address into your app and approve read access to the sample folder. **App access → Revoke** removes the connection.
+
+    [First-run guide](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/quickstart.md) · [Install, verify and upgrade](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/install.md) · [SHA-256 checksums](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/{{ .Tag }}/checksums.txt)
+
+    These builds lack Apple notarization and a Windows publisher signature. Keep system protections enabled. Review existing app approvals when upgrading. They retain their original permissions.
+
+    The smaller files named `mcp-fleet_…` are for individual processors and command-line installs. The **Source code** archives require a build.

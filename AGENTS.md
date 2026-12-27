@@ -8,6 +8,8 @@ Notes for anyone changing this repository, including coding agents.
 | --- | --- |
 | `cmd/fleet-relay` | Relay CLI. Subcommands call `internal/store` and `internal/relay`. |
 | `cmd/fleet-agent` | Agent CLI. Enroll, run, and print a service file. |
+| `internal/desktop` | Per-user installation and desktop shortcuts for macOS, Windows and Linux. |
+| `scripts/launch/` | Desktop package launchers and first-run instructions. |
 | `internal/relay` | HTTP server, MCP tools, auth scope, machine hub. Tool names live in `catalog.go`. Hide and alias live in `catalog.json` next to the database. |
 | `internal/agent` | Outbound session, sandbox file tools, shell, jobs, transfer. |
 | `internal/protocol` | WebSocket message types. File bytes and command output are not persisted here. |
@@ -27,7 +29,7 @@ Notes for anyone changing this repository, including coding agents.
 
 ## Build and test
 
-Requires Go 1.25 or newer. No cgo.
+Building from source requires Go 1.25 or newer. Only the optional tray needs cgo. Desktop downloads run without Go.
 
 ```bash
 go test ./...

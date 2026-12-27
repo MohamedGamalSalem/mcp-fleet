@@ -21,9 +21,10 @@
 - A stricter default denylist for agent config, environment files, DSA keys, and additional certificate, key store, and PuTTY key formats. Default and custom patterns match without case.
 - Source builds need Go 1.25 or newer. Build `./cmd/fleet-relay` and `./cmd/fleet-agent` from the tagged source tree.
 
-## In review
+## v0.6.0
 
-- [Guided setup](README.md#quickstart) starts one local read-only workspace or joins a trusted HTTPS relay from a second computer. Preview builds include Start Fleet and Join Fleet.
+- [Desktop downloads](docs/install.md) for macOS, Windows and Linux include both amd64 and arm64. **Install Fleet** creates per-user shortcuts. **Start Fleet** also runs directly from the download.
+- [Guided setup](README.md#quickstart) starts one local read-only workspace or joins a trusted HTTPS relay from a second computer.
 - New approvals start with minimal permissions. The agent can enforce read-only access independently. Setup diagnostics and system reporting controls work with saved configurations.
 - The installer verifies and stages both binaries before replacing either. It attempts rollback on a failed replacement.
 

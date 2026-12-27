@@ -12,7 +12,7 @@ If a trusted relay is already running, [pair a computer](#pair-a-computer). The 
 
 This example assumes a private Tailscale network with HTTPS certificates enabled. The computer running your MCP app, the browser you use for administration and every agent must be able to reach the relay. Keep access limited to those devices. For a public network, get help with TLS and access controls before exposing the relay.
 
-[Install the relay](install.md) or [build the preview](install.md#build-the-source) on a computer that can stay online. The examples below use Bash. Use a dedicated account for the relay. Give each agent account access only to its project folders.
+[Install the command-line programs](install.md#choose-your-download) or [build from source](install.md#build-the-source) on a computer that can stay online. The examples below use Bash. Use a dedicated account for the relay. Give each agent account access only to its project folders.
 
 ### 1. Prepare the certificate
 
@@ -59,24 +59,20 @@ From an allowed device, open `https://relay-host.your-tailnet.ts.net:8787/admin`
 
 ## Pair a computer
 
-### Guided preview
+### Guided pairing
 
-Use the preview agent for local enforcement of read-only access. On the second computer, open **Join Fleet** from a packaged preview or run the following command with [Go 1.25+](https://go.dev/dl/).
-
-```sh
-go run github.com/MohamedGamalSalem/mcp-fleet/cmd/fleet-agent@34b7d6727f7b join
-```
+On the second computer, [download Fleet](install.md#install-for-just-your-account), extract the folder and open **Join Fleet**. You can also use the installed shortcut. If you use the command-line programs, run `fleet-agent join`. The agent enforces read-only access locally.
 
 1. Paste the HTTPS address shown under **Pair**. A URL ending in `/mcp` works too.
 2. Choose a device name, for example `workstation`. Press Enter to create **Fleet Shared** in your home directory, or enter the full path to an existing folder. If the default folder already exists, review its contents before sharing it.
 3. Check the relay address, computer name and folder before typing `yes`. The agent shares this folder read-only. File editing, shell access and system reporting are off.
 4. Refresh **Pair** on the relay dashboard, check the device name and enter the device code within 10 minutes. After approval the agent connects automatically. Leave its terminal open.
 
-Run the same command again to reconnect. An existing configuration with broader permissions or multiple folders requires a separate `--config` path. To [troubleshoot](reference.md#troubleshooting), run `fleet-agent doctor`. If you used Go above, replace the last word `join` with `doctor`. Keep any `--config` argument.
+Open **Join Fleet** again to reconnect. An existing configuration with broader permissions or multiple folders requires a separate `--config` path. To [troubleshoot](reference.md#troubleshooting), run `fleet-agent doctor`. Keep any `--config` argument.
 
 ### Manual pairing and v0.5.0
 
-Use this path for v0.5.0, more than one folder or broader permissions. [Install the agent](install.md) first. Replace the example paths with existing project folders and a private location for the agent config. Keep this config outside all shared folders. The first `--root` is the base for relative file paths.
+Use this path for v0.5.0, more than one folder or broader permissions. [Install the command-line programs](install.md#choose-your-download) first. Replace the example paths with existing project folders and a private location for the agent config. Keep this config outside all shared folders. The first `--root` is the base for relative file paths.
 
 ```bash
 umask 077
@@ -101,7 +97,7 @@ To start at login, stop the foreground agent first and install the [user service
 fleet-agent service install --config "/path/to/agent/state/agent.json"
 ```
 
-The v0.5.0 agent relies on the relay to limit an app’s permissions. It does not enforce the preview’s `read_only` setting. Before switching to an older agent, stop the device and revoke access.
+The v0.5.0 agent relies on the relay to limit an app’s permissions. It does not enforce the `read_only` setting in v0.6.0. Before switching to an older agent, stop the device and revoke access.
 
 ## Connect an MCP client
 
@@ -119,7 +115,7 @@ https://relay-host.your-tailnet.ts.net:8787/mcp
 
 In the browser, verify the app name, enter the new code and choose the minimum permissions for one machine.
 
-- **Preview** starts with `read` on a single available computer. With several computers nothing is checked. Use **Select read only** to preview one device, then approve separately.
+- **v0.6.0** starts with `read` on a single available computer. With several computers nothing is checked. Use **Select read only** to preview one device, then approve separately.
 - **v0.5.0** preselects `read`, `write`, `shell`, `git` and `transfer` on every current machine. Clear everything except `read` on the intended device for a read-only connection.
 - Leave `*` unchecked unless you deliberately want all current **and future** machines. Review saved grants separately. Upgrading keeps previous choices in effect.
 
@@ -169,4 +165,4 @@ Run `unset FLEET_TOKEN` when finished. Remove the token under **Clients** when i
 
 ![Example Fleet dashboard with three computers online and a low disk space warning on workstation](../assets/dashboard.png)
 
-*Simulated data from a three-computer setup.* [Watch the disk space example](https://github.com/MohamedGamalSalem/mcp-fleet/blob/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c/assets/fleet-disk-space.gif)
+*Simulated data from a three-computer setup.* [Watch the disk space example](https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.0/assets/fleet-disk-space.gif)

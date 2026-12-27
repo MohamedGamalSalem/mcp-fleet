@@ -1,0 +1,46 @@
+MCP Fleet  |  Start here
+
+Keep this folder together. You can move it to your home folder.
+Fleet chooses the right program automatically. No Go installation is needed.
+
+1. Install Fleet for your user. Extract this entire folder first.
+
+   macOS     Double-click Install Fleet.command.
+   Windows   Use Extract All, then double-click Install Fleet.cmd.
+   Linux     Run Install Fleet.sh as a program. In a terminal in this
+             folder you can also run sh "Install Fleet.sh".
+
+   Next time, open Start Fleet in the Windows Start menu, the Linux
+   applications menu or Home > Applications > MCP Fleet on macOS.
+   To try Fleet without installing, open Start Fleet in this folder.
+
+   There is no Apple notarization or Windows publisher signature.
+   If blocked, keep security protections on and check the download.
+   https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.6.0/docs/install.md
+
+
+2. Leave the Fleet window open. Enter its one-time code on the Fleet
+   page that opens in your browser. If the page does not open, visit the
+   dashboard address shown in the window. Press Enter for a new code.
+
+3. Click Copy address. In a local MCP app such as Codex, add a server
+   named fleet-local, select Streamable HTTP and paste the address.
+   Check the app name and return address. Only choose Allow read access
+   for a request you started.
+
+4. Try a sample request.
+
+   Use Fleet to read README.md on local and summarize it in one sentence.
+
+The starter folder is read-only through Fleet. Apps can read files you add
+later and may send them to their AI provider. Keep secrets out of this folder.
+File changes, shell commands and system reporting are off.
+
+Open Activity to see what happened. App access > Revoke disconnects an app.
+Stop Fleet takes the workspace offline and keeps approvals for next time.
+
+Use Join Fleet only when you already have a trusted private HTTPS relay.
+The relay can read the folder you choose.
+
+Help and updates
+https://github.com/MohamedGamalSalem/mcp-fleet#quickstart
