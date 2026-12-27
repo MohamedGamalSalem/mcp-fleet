@@ -27,7 +27,7 @@ async function test(relay, dir) {
   let server;
   async function start() {
     server = spawn(relay, ["serve", "--listen", "127.0.0.1:" + port, "--public-url", origin,
-      "--tls-cert", cert, "--tls-key", key, "--db", db], {stdio: ["ignore", "ignore", "pipe"]});
+      "--tls-cert", cert, "--tls-key", key, "--allow", "127.0.0.1", "--db", db], {stdio: ["ignore", "ignore", "pipe"]});
     server.stderr.resume();
     const ca = fs.readFileSync(cert);
     for (let i = 0; i < 100 && server.exitCode === null; i++) {
@@ -55,10 +55,20 @@ async function test(relay, dir) {
     const result = execFileSync(relay, ["oauth", "code", "--db", db], {encoding: "utf8"});
     return result.match(/^approval code: (\S+)/m)[1];
   }
-  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true});
+  // Trust only the generated test issuer in Chromium's disposable profile.
+  // Linux Chromium versions use either of these two NSS database paths.
+  const home = path.join(dir, "browser-home");
+  for (const local of [".pki/nssdb", ".local/share/pki/nssdb"]) {
+    const nss = path.join(home, local);
+    fs.mkdirSync(nss, {recursive:true});
+    execFileSync("certutil", ["-N", "-d", "sql:" + nss, "--empty-password"]);
+    execFileSync("certutil", ["-A", "-d", "sql:" + nss, "-n", "Fleet test CA", "-t", "C,,", "-i", cert]);
+  }
+  const browser = await chromium.launch({executablePath: process.env.CHROME_BIN, headless: true,
+    env: {...process.env, HOME:home, XDG_DATA_HOME:path.join(home, ".local/share"), XDG_CONFIG_HOME:path.join(home, ".config")}});
   const browserErrors = [];
   async function client(width, legacy = false) {
-    const context = await browser.newContext({ignoreHTTPSErrors: true, viewport: {width, height: 820}});
+    const context = await browser.newContext({viewport: {width, height: 820}});
     await context.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage();
     if (legacy) {
@@ -116,8 +126,12 @@ async function test(relay, dir) {
     assert(credentials[0].isResidentCredential);
     assert.equal(credentials[0].rpId, "localhost");
     console.log("PASS first owner code, discoverable passkey, dashboard layout");
+    await page.getByRole("link", {name:"Terminal", exact:true}).click();
+    await page.getByText("A code alone", {exact:false}).waitFor();
+    assert.equal(await page.locator("#open-terminal").count(), 0);
+    console.log("PASS one-time code alone cannot start a dashboard shell");
 
-    await page.getByRole("button", {name:"Log out"}).click();
+    await page.getByRole("button", {name:"Log out", exact:true}).click();
     await fits(page, "login");
     if (process.env.FLEET_TEST_SHOTS) {
       await page.locator(".login-panel").screenshot({path: path.join(process.env.FLEET_TEST_SHOTS, "passkey-login.png")});
@@ -131,7 +145,7 @@ async function test(relay, dir) {
     assert(await signInButton.isEnabled());
     await page.getByText("Use a one-time code", {exact:true}).click();
     await page.getByLabel("Approval code").waitFor();
-    const noScript = await browser.newContext({ignoreHTTPSErrors: true, javaScriptEnabled: false});
+    const noScript = await browser.newContext({javaScriptEnabled: false});
     const fallback = await noScript.newPage();
     await fallback.goto(origin);
     assert(await fallback.getByLabel("Approval code").isVisible());
@@ -143,7 +157,7 @@ async function test(relay, dir) {
     await page.reload();
     await signIn(page);
     await fits(page, "devices");
-    await page.getByRole("button", {name:"Log out"}).click();
+    await page.getByRole("button", {name:"Log out", exact:true}).click();
     await page.goto(origin + "/admin/pair");
     await page.getByRole("button", {name:"Sign in with a passkey"}).click();
     await page.getByRole("heading", {name:"Pair a device", exact:true}).waitFor();
@@ -160,9 +174,17 @@ async function test(relay, dir) {
     await fits(second.page, "other-browser-passkeys");
     console.log("PASS relay restart, new browser with synced test passkey, legacy WebAuthn JSON, mobile layout");
 
+    if (process.argv[3]) {
+      await require("./test-terminal.cjs")({relay, agent:path.resolve(process.argv[3]), dir, db, cert, origin, first, second, fits});
+    }
+
     await second.page.getByText("Remove", {exact:true}).click();
     await second.page.getByRole("button", {name:"Remove and sign out everywhere"}).click();
     await second.page.getByLabel("Approval code").waitFor();
+    if (process.argv[3]) {
+      await page.getByText("Session ended", {exact: true}).waitFor();
+      assert.equal(await page.locator(".xterm").count(), 0);
+    }
     await page.reload();
     await page.getByLabel("Approval code").waitFor();
     assert.equal(await page.locator("#passkey-login").count(), 0);
@@ -171,12 +193,13 @@ async function test(relay, dir) {
     assert.deepEqual(browserErrors, []);
     console.log("PASS lost-key removal, all browsers signed out, owner code recovery");
   } finally {
+    if (process.argv[3]) await require("./test-terminal.cjs").stop();
     await stop();
     await browser.close();
   }
 }
 
-if (!process.argv[2]) throw Error("usage: node scripts/test-passkeys.cjs PATH_TO_FLEET_RELAY");
+if (!process.argv[2]) throw Error("usage: node scripts/test-passkeys.cjs PATH_TO_FLEET_RELAY [PATH_TO_FLEET_AGENT]");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fleet-passkey-"));
 test(path.resolve(process.argv[2]), dir)
   .catch(err => {console.error(err); process.exitCode = 1;})

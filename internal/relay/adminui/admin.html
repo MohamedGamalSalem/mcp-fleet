@@ -35,7 +35,11 @@
   <meta name="robots" content="noindex">
   <title>{{.Title}} · mcp-fleet</title>
   {{if or (eq .Kind "passkeys") (and .Quickstart (eq .Kind "devices"))}}<script defer src="/admin/static/copy.js"></script>{{end}}
-  {{if eq .Kind "passkeys"}}<script defer src="/admin/static/passkeys.js"></script>{{end}}
+  {{if or (eq .Kind "passkeys") .Terminal.Ready}}<script defer src="/admin/static/passkeys.js"></script>{{end}}
+  {{if .Terminal.Ready}}
+  <link rel="stylesheet" href="/admin/static/xterm.css">
+  <script type="module" nonce="{{.Terminal.Nonce}}" src="/admin/static/terminal.js"></script>
+  {{end}}
   {{if and .Quickstart (eq .Kind "devices")}}<script defer src="/admin/static/workspace.js"></script>{{end}}
   <link rel="stylesheet" href="/admin/static/admin.css">
 </head>
@@ -45,6 +49,7 @@
   {{if .LoggedIn}}
   <nav aria-label="Primary">
     <a href="/admin"{{if eq .Kind "devices"}} aria-current="page"{{end}}>{{if .Quickstart}}Home{{else}}Devices{{end}}</a>
+    {{if .Passkeys}}<a href="/admin?view=terminal"{{if eq .Kind "terminal"}} aria-current="page"{{end}}>Terminal</a>{{end}}
     {{if not .Quickstart}}<a href="/admin/pair"{{if eq .Kind "pair"}} aria-current="page"{{end}}>Pair</a>{{end}}
     <a href="/admin/clients"{{if eq .Kind "clients"}} aria-current="page"{{end}}>{{if .Quickstart}}App access{{else}}Clients{{end}}</a>
     <a href="/admin/audit"{{if eq .Kind "audit"}} aria-current="page"{{end}}>{{if .Quickstart}}Activity{{else}}Audit{{end}}</a>
@@ -261,6 +266,7 @@
 
     {{if and (not .Revoked) (not $.Quickstart)}}
     <div class="machine-actions" aria-label="Actions for {{.Name}}">
+      {{if .TerminalID}}<a class="device-terminal" href="/admin?view=terminal&amp;machine={{.TerminalID}}">Open terminal<span class="visually-hidden"> on {{.Name}}</span></a>{{end}}
       <form class="inline" method="post" action="/admin/devices/rename">
         <input type="hidden" name="csrf" value="{{$.CSRF}}">
         <input type="hidden" name="name" value="{{.Name}}">
@@ -308,6 +314,8 @@
 {{end}}
 </section>
 
+{{else if eq .Kind "terminal"}}
+{{template "terminal" .}}
 {{else if eq .Kind "passkeys"}}
 {{template "passkeys" .}}
 {{else if eq .Kind "clients"}}

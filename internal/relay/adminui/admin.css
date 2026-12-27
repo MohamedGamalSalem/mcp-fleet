@@ -782,3 +782,90 @@ button.passkey-primary:disabled { opacity: .6; }
   body > header nav:has(a[href="/admin/passkeys"]) { display: grid; grid-template-columns: repeat(3, 1fr); }
   body > header nav:has(a[href="/admin/passkeys"]) > * { display: flex; align-items: center; justify-content: center; margin: 0; padding: 0; }
 }
+
+/* The terminal uses the dashboard's spacing and controls in both themes. */
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+body > header nav a[aria-current="page"] { color: var(--ink); background: var(--surface-active); box-shadow: inset 0 -2px var(--accent); }
+body > header nav:has(a[href*="view=terminal"]) { flex-wrap: wrap; }
+.device-terminal { padding: 7px 12px; font-weight: 600; font-size: .87rem; }
+.terminal-page { max-width: 1110px; margin-inline: auto; }
+.terminal-heading, .owner-label, .terminal-actions, .terminal-bar, .terminal-hints, #terminal-keys { display: flex; align-items: center; }
+.terminal-page [hidden] { display: none !important; }
+.terminal-heading { gap: 14px; flex-wrap: wrap; margin-bottom: 24px; }
+.terminal-heading h1, .terminal-page p:last-child { margin: 0; }
+.terminal-heading a { margin-left: auto; font-weight: 550; font-size: .87rem; }
+.terminal-page svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.owner-label { gap: 5px; color: var(--muted); font-size: .82rem; font-weight: 600; }
+.owner-label svg { width: 16px; height: 16px; }
+.terminal-page .card { max-width: 760px; }
+.terminal-page h2 { max-width: none; }
+.terminal-actions { gap: 12px; flex-wrap: wrap; }
+.terminal-actions label { font-size: .92rem; font-weight: 600; }
+.terminal-actions select {
+  flex: 1; min-width: 0; max-width: 32rem; min-height: 44px; padding: 8px 12px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong);
+  border-radius: 5px; font: 550 .96rem/1.3 var(--font-sans); text-overflow: ellipsis;
+}
+.terminal-actions select:disabled { color: var(--ink); opacity: 1; }
+.terminal-actions button { min-width: 9.5rem; min-height: 44px; margin-left: auto; font-size: .91rem; }
+.terminal-notice { max-width: none; color: var(--muted); font-size: .88rem; margin: 12px 0 16px; }
+.terminal-window { overflow: hidden; border-radius: 10px; border: 1px solid #383d40; background: #131719; color: #f3f4f0; }
+.terminal-bar {
+  min-height: 47px; padding: 10px 18px; gap: 12px; background: #212729; color: #f5f4ef;
+  border-bottom: 1px solid #383f42; font: .84rem/1.3 var(--font-sans);
+}
+.terminal-bar svg { color: #ff9b5f; }
+.terminal-bar strong { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--font-mono); }
+#terminal-state { display: inline-flex; align-items: center; gap: 7px; color: #d4dadc; margin-left: auto; }
+#terminal-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+[data-state="live"] #terminal-state { color: #8de9b6; }
+[data-state="waiting"] #terminal-state { color: #ffd288; }
+#terminal-time { color: #d3d9dc; font-variant-numeric: tabular-nums; flex: none; }
+#terminal-time:empty { display: none; }
+#terminal-stage, #terminal-message {
+  height: clamp(278px, 49vh, 620px); height: clamp(278px, 49dvh, 620px);
+  padding: 16px 18px; overflow: hidden;
+}
+#terminal-stage:focus-within { box-shadow: inset 0 0 0 2px #fba06b; }
+#terminal-stage { overflow-wrap: normal; text-rendering: auto; line-height: normal; }
+#terminal-stage .xterm { height: 100%; }
+#terminal-stage .xterm-helper-textarea { outline: none; }
+#terminal-stage .xterm-screen { color-scheme: dark; }
+#terminal-message { display: grid; justify-items: center; align-content: center; text-align: center; }
+#terminal-message svg { width: 45px; height: 45px; color: #ff9f65; margin-bottom: 22px; stroke-width: 2.2; }
+#terminal-message h2 { font-size: 1.35rem; margin-bottom: 10px; }
+#terminal-message p { max-width: 46ch; color: #c6cfd1; font-size: .93rem; margin: 0; }
+#terminal-keys { gap: 7px; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid #383f42; background: #1c2225; }
+#terminal-keys button {
+  border-color: #50595e; background: #282f33; color: #f3f4f0; min-height: 36px;
+  min-width: 40px; padding: 6px 11px; font: 550 .84rem/1 var(--font-mono);
+}
+#terminal-keys button:last-child { margin-left: auto; font-family: var(--font-sans); }
+#terminal-keys button:hover { background: #3b454a; }
+#terminal-keys button:focus-visible { outline: 2px solid #ff9f65; outline-offset: 2px; }
+.terminal-hints { justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; color: var(--muted); font-size: .83rem; }
+#terminal-limit { font-variant-numeric: tabular-nums; }
+.terminal-setup { margin-top: 23px; padding-top: 14px; border-top: 1px solid var(--line); max-width: 100%; font-size: .9rem; }
+.terminal-setup summary { width: fit-content; font-weight: 600; cursor: pointer; padding-block: 6px; }
+.terminal-setup p { margin: 12px 0; max-width: 80ch; }
+.terminal-setup pre { padding: 12px; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 5px; background: var(--surface-subtle); }
+.terminal-blocked { list-style: none; padding: 0; margin: 0; }
+.terminal-blocked li { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); }
+.terminal-blocked span { color: var(--muted); }
+@media (max-width: 610px) {
+  .terminal-heading { margin-bottom: 17px; gap: 8px; }
+  .terminal-heading h1 { font-size: 1.6rem; }
+  .terminal-page .terminal-heading a { font-size: .81rem; }
+  .terminal-actions { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; }
+  .terminal-actions select { width: 100%; }
+  .terminal-actions button { grid-column: span 2; width: 100%; }
+  .terminal-notice { font-size: .82rem; }
+  .terminal-bar { padding: 10px; gap: 8px; font-size: .76rem; }
+  #terminal-stage { padding: 12px 9px; height: clamp(210px, 43dvh, 490px); }
+  #terminal-keys { padding: 7px; gap: 5px; }
+  #terminal-keys button { min-width: 34px; min-height: 40px; padding: 6px 8px; flex: auto; }
+}
+@media (max-width: 480px) {
+  body > header nav:has(a[href*="view=terminal"]) { display: grid; grid-template-columns: repeat(4, 1fr); }
+  body > header nav:has(a[href*="view=terminal"]) > * { display: flex; justify-content: center; align-items: center; margin: 0; padding: 0; }
+}

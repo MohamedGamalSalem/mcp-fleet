@@ -22,10 +22,11 @@ type Caller interface {
 
 // Hub routes calls to the current socket for a machine name.
 type Hub struct {
-	mu      sync.Mutex
-	conns   map[string]Caller
-	systems map[string]systemSample
-	valid   func(machineID string, credHash []byte) bool
+	mu        sync.Mutex
+	conns     map[string]Caller
+	systems   map[string]systemSample
+	terminals map[string]*terminalAgent
+	valid     func(machineID string, credHash []byte) bool
 }
 
 type systemSample struct {
@@ -38,8 +39,9 @@ type systemSample struct {
 // NewHub returns an empty hub.
 func NewHub() *Hub {
 	return &Hub{
-		conns:   map[string]Caller{},
-		systems: map[string]systemSample{},
+		conns:     map[string]Caller{},
+		systems:   map[string]systemSample{},
+		terminals: map[string]*terminalAgent{},
 	}
 }
 
@@ -65,13 +67,13 @@ func (h *Hub) Remove(name string, c Caller) {
 	defer h.mu.Unlock()
 	if h.conns[name] == c {
 		delete(h.conns, name)
-		h.removeSystemStatsLocked(c)
+		h.removeCallerStateLocked(c)
 		return
 	}
 	for k, cur := range h.conns {
 		if cur == c {
 			delete(h.conns, k)
-			h.removeSystemStatsLocked(c)
+			h.removeCallerStateLocked(c)
 			return
 		}
 	}
@@ -99,7 +101,7 @@ func (h *Hub) Close(name string) {
 	h.mu.Lock()
 	c := h.conns[name]
 	delete(h.conns, name)
-	h.removeSystemStatsLocked(c)
+	h.removeCallerStateLocked(c)
 	h.mu.Unlock()
 	if c != nil {
 		c.Close()
@@ -187,7 +189,12 @@ func (h *Hub) hasCallerLocked(c Caller) bool {
 	return false
 }
 
-func (h *Hub) removeSystemStatsLocked(c Caller) {
+func (h *Hub) removeCallerStateLocked(c Caller) {
+	for id, agent := range h.terminals {
+		if agent.caller == c {
+			delete(h.terminals, id)
+		}
+	}
 	for id, sample := range h.systems {
 		if sample.caller == c {
 			delete(h.systems, id)

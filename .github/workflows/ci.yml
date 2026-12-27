@@ -32,11 +32,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc pkg-config libgtk-3-dev libayatana-appindicator3-dev
           CGO_ENABLED=1 go build -trimpath -tags tray -o fleet-tray ./cmd/fleet-tray
-      - name: build Apple silicon downloads
-        if: runner.os == 'macOS'
+      - name: Build both download architectures for this OS
+        shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/arm64"
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -o "$RUNNER_TEMP/arm64/" ./cmd/fleet-agent ./cmd/fleet-relay
+          for arch in amd64 arm64; do
+            dir="$RUNNER_TEMP/fleet-$arch"
+            mkdir -p "$dir"
+            CGO_ENABLED=0 GOARCH="$arch" go build -trimpath -o "$dir/" ./cmd/fleet-agent ./cmd/fleet-relay
+          done
+      - name: Exercise the native terminal
+        run: go test -count=1 -v -run 'Test(Interactive|OwnerTerminal|DashboardShell|TerminalPolicy)' ./internal/pty ./internal/agent
       - name: tray (macos)
         if: runner.os == 'macOS'
         run: CGO_ENABLED=1 go build -trimpath -tags tray -o fleet-tray ./cmd/fleet-tray
@@ -58,5 +63,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Chromium test certificate tools
+        run: command -v certutil || (sudo apt-get update && sudo apt-get install -y libnss3-tools)
       - name: end to end
         run: bash scripts/e2e.sh

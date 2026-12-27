@@ -1,0 +1,92 @@
+{{define "terminal"}}
+<div class="terminal-page">
+  <div class="terminal-heading">
+    <h1>Terminal</h1>
+    <span class="owner-label"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4" y="8" width="12" height="9" rx="2"/><path d="M7 8V6a3 3 0 1 1 6 0v2M10 12v1.5"/></svg>Owner only</span>
+    {{if .Terminal.Verified}}<a id="terminal-refresh" href="/admin?view=terminal">Refresh devices</a>{{end}}
+  </div>
+  {{if not .Terminal.Private}}
+  <section class="card">
+    <h2>Use a private connection</h2>
+    <p>Terminal needs direct HTTPS to the relay on a private network. Connect to your VPN and use the relay’s private DNS address.</p>
+    <p class="muted">Set <code>--allow</code> to the individual private addresses of your devices. A public address, a reverse proxy or an unrestricted relay won’t enable a shell.</p>
+    <a href="/admin">Back to devices</a>
+  </section>
+  {{else if not .Terminal.Verified}}
+  <section class="card">
+    <h2>Sign in with a passkey</h2>
+    {{if .HasPasskey}}
+    <p>Log out, choose <strong>Sign in with a passkey</strong> and return to Terminal. A code alone can’t open a shell.</p>
+    <form method="post" action="/admin/logout">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button class="passkey-primary" type="submit">Log out to switch sign-in</button>
+    </form>
+    {{else}}
+    <p>Save a passkey, then log out and use it to sign in. Each terminal also asks for a fresh confirmation.</p>
+    <a href="/admin/passkeys">Set up a passkey</a>
+    {{end}}
+  </section>
+  {{else}}
+  {{if .Terminal.Ready}}
+  <section id="terminal-pane" data-csrf="{{.CSRF}}" data-state="idle" aria-label="Device terminal">
+    <div class="terminal-actions">
+      <label for="terminal-device">Device</label>
+      <select id="terminal-device" required>
+        {{if .Terminal.Choose}}<option value="" selected disabled>Choose a device</option>{{end}}
+        {{range .Terminal.Ready}}<option value="{{.ID}}" data-name="{{.Name}}"{{if .Selected}} selected{{end}}>{{.Name}} · {{.Platform}}</option>{{end}}
+        {{range .Terminal.Blocked}}<option disabled>{{.Name}} · {{.Reason}}</option>{{end}}
+      </select>
+      <button type="button" id="open-terminal" class="passkey-primary" aria-describedby="terminal-notice" disabled>Open terminal</button>
+      <button type="button" id="stop-terminal" class="danger" hidden>End session</button>
+    </div>
+    <p class="terminal-notice" id="terminal-notice">The shell runs as the agent’s OS user. It can reach files outside shared folders. Only enter commands you trust.</p>
+    <div class="terminal-window">
+      <div class="terminal-bar">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 5 5 5-5 5M10 15h7"/></svg>
+        <strong id="terminal-name"></strong>
+        <span id="terminal-state">Ready</span>
+        <span id="terminal-time"></span>
+      </div>
+      <div id="terminal-stage" hidden></div>
+      <div id="terminal-message">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="3" y="6" width="42" height="36" rx="5"/><path d="m13 18 6 6-6 6M24 30h10"/></svg>
+        <h2 id="terminal-caption">Confirm with your passkey</h2>
+        <p id="terminal-status" role="status">Choose a device and select Open terminal. Only this tab will control the session.</p>
+        <noscript>Enable JavaScript to use Terminal.</noscript>
+      </div>
+      <div id="terminal-keys" hidden>
+        <button type="button" data-key="interrupt">Ctrl+C</button>
+        <button type="button" data-key="escape">Esc</button>
+        <button type="button" data-key="tab">Tab</button>
+        <button type="button" data-key="up" aria-label="Up arrow">↑</button>
+        <button type="button" data-key="down" aria-label="Down arrow">↓</button>
+        <button type="button" data-key="enter">Enter</button>
+        <button type="button" data-key="clear">Clear screen</button>
+      </div>
+    </div>
+    <div class="terminal-hints">
+      <span id="terminal-feedback" role="status">One session per device. Your apps keep their current access.</span>
+      <span id="terminal-limit">2 min idle · 15 min maximum</span>
+    </div>
+  </section>
+  {{else}}
+  <section class="card">
+    <h2>No device is ready yet</h2>
+    <p>Terminal is off by default. Turn it on locally on an eligible computer, then choose <strong>Refresh devices</strong>.</p>
+    {{if .Terminal.Blocked}}
+    <ul class="terminal-blocked">
+      {{range .Terminal.Blocked}}<li><strong>{{.Name}}</strong> <span>{{.Platform}} · {{.Reason}}</span></li>{{end}}
+    </ul>
+    {{else}}<a href="/admin/pair">Pair a device</a>{{end}}
+  </section>
+  {{end}}
+  <details class="terminal-setup"{{if not .Terminal.Ready}} open{{end}}>
+    <summary>How to enable a device</summary>
+    <p>Use a paired, writable agent on a computer you trust. Wait for jobs to finish and stop its current agent. As a standard user on that computer, run</p>
+    <pre><code>fleet-agent run --dashboard-terminal</code></pre>
+    <p>Keep that window open. Refresh this page, choose the device and confirm with your passkey. End the session here. Stop the agent and restart normally to turn off terminal access.</p>
+    <p class="muted">Quickstart, read-only Join devices, Docker sandboxing, local approval mode and elevated accounts don’t allow this shell. Don’t weaken an existing policy to enable it.</p>
+  </details>
+  {{end}}
+</div>
+{{end}}

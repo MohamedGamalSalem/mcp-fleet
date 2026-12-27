@@ -3,8 +3,9 @@
 
   const login = document.querySelector("#passkey-login");
   const form = document.querySelector("#passkey-add");
-  if (!login && !form) return;
-  const status = document.querySelector(".passkey-status");
+  const terminal = document.querySelector("#open-terminal");
+  if (!login && !form && !terminal) return;
+  const status = document.querySelector(terminal ? "#terminal-status" : ".passkey-status");
   const fallback = document.querySelector("#code-option");
   if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
     status.textContent = "Passkeys aren’t available in this browser. Use a recent browser over HTTPS or sign in with a code.";
@@ -21,7 +22,7 @@
   }
 
   function options(data) {
-    if (login && PublicKeyCredential.parseRequestOptionsFromJSON) {
+    if (!form && PublicKeyCredential.parseRequestOptionsFromJSON) {
       return PublicKeyCredential.parseRequestOptionsFromJSON(data);
     }
     if (form && PublicKeyCredential.parseCreationOptionsFromJSON) {
@@ -47,6 +48,15 @@
     }
     return {id: key.id, type: key.type, rawId: encode(key.rawId), response,
       clientExtensionResults: key.getClientExtensionResults()};
+  }
+
+  if (terminal) {
+    window.fleetAssertion = async (data, signal) => {
+      const key = await navigator.credentials.get({publicKey: options(data), signal});
+      if (!key) throw new Error("cancelled");
+      return serialize(key);
+    };
+    return;
   }
 
   async function post(step, data) {

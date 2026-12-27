@@ -45,6 +45,7 @@ type Server struct {
 	limit      ipLimit
 	oauthLimit ipLimit
 	passkeys   passkeyRequests
+	terminals  terminalRegistry
 	tools      CatalogPolicy
 	quickstart *LocalWorkspace
 }
@@ -267,8 +268,18 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 	}
 	credHash := fleetauth.HashSecret(raw)
 	var sess *peer.Session
+	private := s.privateTerminal(r)
 	sess, err = peer.Accept(w, r, func(ctx context.Context, msg protocol.Message) protocol.Message {
-		return s.onAgentRequest(m.ID, credHash, sess, msg)
+		response := s.onAgentRequest(m.ID, credHash, sess, msg)
+		if private && msg.Type == protocol.TypeHello {
+			var hello protocol.Hello
+			var welcome protocol.Welcome
+			if protocol.Decode(response.Payload, &welcome) == nil && welcome.OK && protocol.Decode(msg.Payload, &hello) == nil {
+				welcome.DashboardTerminal = s.Hub.terminalHello(m.ID, credHash, sess, hello)
+				response.Payload = protocol.Encode(welcome)
+			}
+		}
+		return response
 	})
 	if err != nil {
 		s.Log.Warn("agent upgrade failed", "machine", m.Name, "error", err)

@@ -63,6 +63,10 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		if r.URL.Path == "/admin" && r.Header.Get("X-Fleet-Terminal") != "" {
+			s.terminalPost(w, r, sess)
+			return
+		}
 		if !s.adminPostOK(w, r, sess) {
 			return
 		}
@@ -81,6 +85,9 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 		s.renderAdmin(w, "login", adminView{})
 		return
 	}
+	if s.terminalAsset(w, r, sess) {
+		return
+	}
 	if s.quickstart != nil && r.URL.Path == "/admin/workspace/status" {
 		approved, err := s.Store.ApprovedClients()
 		if err != nil {
@@ -92,6 +99,10 @@ func (s *Server) handleAdmin(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/admin", "/admin/":
+		if r.URL.Query().Get("view") == "terminal" {
+			s.renderTerminal(w, r, sess)
+			return
+		}
 		s.renderDevices(w, r, sess, "")
 	case "/admin/passkeys":
 		s.renderPasskeys(w, r, sess)
@@ -245,6 +256,7 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 		s.removePasskey(w, r, sess)
 	case "/admin/logout":
 		_ = s.Store.DeleteAdminSession(sess.ID)
+		s.closeTerminals(sess.ID, "")
 		c := s.adminCookie(r, "")
 		c.MaxAge = -1
 		http.SetCookie(w, c)
@@ -257,12 +269,14 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 			return
 		}
 		s.Hub.Rename(oldName, newName)
+		s.closeTerminals("", oldName)
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
 	case "/admin/devices/pause":
 		if err := s.Store.SetMachinePaused(r.FormValue("name"), true); err != nil {
 			fail(adminErr(err))
 			return
 		}
+		s.closeTerminals("", r.FormValue("name"))
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
 	case "/admin/devices/resume":
 		if err := s.Store.SetMachinePaused(r.FormValue("name"), false); err != nil {
@@ -276,6 +290,7 @@ func (s *Server) adminAction(w http.ResponseWriter, r *http.Request, sess store.
 			fail(adminErr(err))
 			return
 		}
+		s.closeTerminals("", name)
 		s.Hub.Close(name)
 		http.Redirect(w, r, "/admin", http.StatusSeeOther)
 	case "/admin/clients/revoke":
@@ -315,6 +330,7 @@ func adminErr(err error) string {
 }
 
 type adminView struct {
+	Terminal       terminalView
 	Passkeys       bool
 	HasPasskey     bool
 	Fresh          bool
@@ -346,6 +362,7 @@ type adminView struct {
 }
 
 type adminMachine struct {
+	TerminalID        string
 	Name              string
 	Hostname          string
 	OS                string
@@ -464,8 +481,14 @@ func (s *Server) renderDevices(w http.ResponseWriter, r *http.Request, sess stor
 			return
 		}
 	}
+	private := s.privateTerminal(r)
 	for _, m := range rows {
 		machine := s.adminMachine(m, now)
+		if private && machine.Online && !machine.Paused && !machine.Revoked {
+			if a := s.Hub.terminalAgent(m.ID, m.Name); a != nil && a.enabled {
+				machine.TerminalID = m.ID
+			}
+		}
 		if machine.Online {
 			view.OnlineCount++
 		} else {

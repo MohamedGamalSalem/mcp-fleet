@@ -71,6 +71,7 @@ func (u passkeyOwner) WebAuthnCredentials() []webauthn.Credential { return u.cre
 type passkeyRequest struct {
 	origin, action, sessionID, name string
 	data                            *webauthn.SessionData
+	terminal                        *terminalChallenge
 }
 type passkeyRequests struct {
 	mu      sync.Mutex
@@ -277,6 +278,9 @@ func (s *Server) finishPasskeyLogin(r *http.Request, provider *webauthn.WebAuthn
 	if err != nil {
 		return "", err
 	}
+	if req.action == "terminal" {
+		return "", s.Store.StepUpPasskey(req.origin, req.sessionID, matched, updated)
+	}
 	return s.Store.PasskeySession(req.origin, matched, updated)
 }
 
@@ -327,6 +331,7 @@ func (s *Server) removePasskey(w http.ResponseWriter, r *http.Request, sess stor
 		http.Error(w, "could not remove passkey", http.StatusConflict)
 		return
 	}
+	s.closeTerminals("", "")
 	c := s.adminCookie(r, "")
 	c.MaxAge = -1
 	http.SetCookie(w, c)
