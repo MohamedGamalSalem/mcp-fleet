@@ -136,3 +136,78 @@ func TestPasskeyChangesRequireFreshOwner(t *testing.T) {
 		t.Fatalf("stale add: %v", err)
 	}
 }
+
+func TestPasskeyStepUpRequiresCurrentPasskeySession(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fleet.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const origin = "https://relay.example"
+	_, code, err := s.CreateAdminSession(time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := Passkey{Name: "Personal phone", Handle: []byte("handle"), CredentialID: []byte("id"), Data: []byte("A")}
+	if err = s.AddPasskey(origin, code.ID, key); err != nil {
+		t.Fatal(err)
+	}
+	keys, err := s.Passkeys(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := s.PasskeySession(origin, keys[0], []byte("B"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	owner, err := s.AdminSessionByToken(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.PasskeyOwner(origin, owner.ID) || s.PasskeyOwner(origin, code.ID) || s.PasskeyOwner("https://other.example", owner.ID) {
+		t.Fatal("step-up requires a current passkey login for the same origin")
+	}
+	keys, err = s.Passkeys(origin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{"", "missing", code.ID} {
+		if err := s.StepUpPasskey(origin, invalid, keys[0], []byte("C")); !errors.Is(err, ErrUnauthorized) {
+			t.Fatalf("invalid session: %v", err)
+		}
+	}
+	if err := s.StepUpPasskey(origin, owner.ID, keys[0], []byte("C")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.StepUpPasskey(origin, owner.ID, keys[0], []byte("D")); !errors.Is(err, ErrUnauthorized) {
+		t.Fatal("accepted stale credential")
+	}
+	keys, err = s.Passkeys(origin)
+	if err != nil || string(keys[0].Data) != "C" {
+		t.Fatal("missing updated credential")
+	}
+	var count int
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM admin_sessions").Scan(&count); err != nil || count != 2 {
+		t.Fatal("step-up issued another session")
+	}
+	if _, err = s.db.Exec("UPDATE admin_sessions SET expires_at=0 WHERE id=?", owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if s.PasskeyOwner(origin, owner.ID) || !errors.Is(s.StepUpPasskey(origin, owner.ID, keys[0], []byte("D")), ErrUnauthorized) {
+		t.Fatal("accepted expired session")
+	}
+	if err = s.DeleteAdminSession(owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.QueryRow("SELECT COUNT(*) FROM admin_passkey_sessions").Scan(&count); err != nil || count != 0 {
+		t.Fatal("orphan session link")
+	}
+}

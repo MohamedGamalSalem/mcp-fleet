@@ -19,6 +19,10 @@ const passkeySchema = `CREATE TABLE IF NOT EXISTS admin_passkeys (
  created_at INTEGER NOT NULL,
  last_used_at INTEGER,
  UNIQUE(origin, credential_id)
+);
+CREATE TABLE IF NOT EXISTS admin_passkey_sessions (
+ session_id TEXT PRIMARY KEY REFERENCES admin_sessions(id) ON DELETE CASCADE,
+ key_id TEXT NOT NULL REFERENCES admin_passkeys(id) ON DELETE CASCADE
 )`
 
 const (
@@ -122,17 +126,13 @@ func (s *Store) PasskeySession(origin string, k Passkey, updated []byte) (string
 		return "", err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE admin_passkeys SET credential=?,last_used_at=?
- WHERE id=? AND origin=? AND credential=?`, updated, nowMS(), k.ID, origin, k.Data)
-	if err != nil {
+	if err = updatePasskey(tx, origin, k, updated); err != nil {
 		return "", err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return "", err
-	} else if n != 1 {
-		return "", ErrUnauthorized
+	raw, session, err := createAdminSession(tx, 12*time.Hour)
+	if err == nil {
+		_, err = tx.Exec("INSERT INTO admin_passkey_sessions (session_id,key_id) VALUES (?,?)", session.ID, k.ID)
 	}
-	raw, _, err := createAdminSession(tx, 12*time.Hour)
 	if err != nil {
 		return "", err
 	}
@@ -140,6 +140,52 @@ func (s *Store) PasskeySession(origin string, k Passkey, updated []byte) (string
 		return "", err
 	}
 	return raw, nil
+}
+
+func updatePasskey(tx *sql.Tx, origin string, k Passkey, updated []byte) error {
+	res, err := tx.Exec(`UPDATE admin_passkeys SET credential=?,last_used_at=?
+ WHERE id=? AND origin=? AND credential=?`, updated, nowMS(), k.ID, origin, k.Data)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n != 1 {
+		return ErrUnauthorized
+	}
+	return nil
+}
+
+const passkeyOwnerQuery = `SELECT EXISTS(SELECT 1 FROM admin_passkey_sessions p
+ JOIN admin_sessions s ON s.id=p.session_id
+ JOIN admin_passkeys k ON k.id=p.key_id
+ WHERE s.id=? AND k.origin=? AND s.expires_at>?)`
+
+// PasskeyOwner excludes code logins and sessions created by older relays.
+func (s *Store) PasskeyOwner(origin, sessionID string) bool {
+	var ok bool
+	return s.db.QueryRow(passkeyOwnerQuery, sessionID, origin, nowMS()).Scan(&ok) == nil && ok
+}
+
+// StepUpPasskey consumes the verified assertion without issuing or extending a
+// sign-in cookie. Recheck login and key together after the browser prompt.
+func (s *Store) StepUpPasskey(origin, sessionID string, k Passkey, updated []byte) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var ok bool
+	if err = tx.QueryRow(passkeyOwnerQuery, sessionID, origin, nowMS()).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return ErrUnauthorized
+	}
+	if err = updatePasskey(tx, origin, k, updated); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Removing a lost passkey also signs out all owner browsers. Machine
