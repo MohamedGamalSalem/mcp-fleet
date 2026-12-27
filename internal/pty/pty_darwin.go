@@ -4,7 +4,6 @@ package pty
 
 import (
 	"os"
-	"os/exec"
 	"syscall"
 	"unsafe"
 )
@@ -54,40 +53,4 @@ func ioctl(fd, req, arg uintptr) error {
 		return errno
 	}
 	return nil
-}
-
-func startCmd(cmd *exec.Cmd, cols, rows int) (*Console, error) {
-	master, slave, err := openPTY()
-	if err != nil {
-		return nil, err
-	}
-	if cols <= 0 {
-		cols = 80
-	}
-	if rows <= 0 {
-		rows = 24
-	}
-	_ = setSize(master, cols, rows)
-	cmd.Stdin = slave
-	cmd.Stdout = slave
-	cmd.Stderr = slave
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
-	if err := cmd.Start(); err != nil {
-		slave.Close()
-		master.Close()
-		return nil, err
-	}
-	slave.Close()
-	return &Console{
-		r:    master,
-		w:    master,
-		wait: func() error { return cmd.Wait() },
-		kill: func() {
-			if cmd.Process == nil {
-				return
-			}
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-			_ = cmd.Process.Kill()
-		},
-	}, nil
 }
