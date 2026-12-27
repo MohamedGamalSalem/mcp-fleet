@@ -56,9 +56,18 @@ archives:
     files:
       - LICENSE
       - README.md
+      - llms.txt
       - assets/logo.png
       - assets/logo-dark.png
       - assets/dashboard.png
+      - assets/quickstart.gif
+      - assets/quickstart.png
+      - assets/local-workspace.png
+      - assets/app-access.png
+      - docs/quickstart.md
+      - docs/install.md
+      - docs/relay.md
+      - docs/reference.md
       - docs/oauth.md
       - docs/testing/e2e-quickstart.md
       - src: "scripts/launch/{{ .Os }}/*"

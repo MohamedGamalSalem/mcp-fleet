@@ -42,7 +42,11 @@ Then create the client approval code.
 fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
 ```
 
-The client approval code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and chooses capabilities per machine. When one machine is available, only `read` starts checked. With several machines nothing starts checked. The **Select read only** button previews a single machine without consuming a code. Review the permissions and approve separately. The `*` row always starts unchecked. Existing grants and the permissions supported by older releases are unchanged.
+The client approval code is shown once, lasts 15 minutes, and is stored as a SHA-256 hash. On the approval page the operator types it and chooses capabilities per machine.
+
+**Source preview.** When one machine is available, only `read` starts checked. With several machines nothing starts checked. The **Select read only** button previews a single machine without consuming a code. Review the permissions and approve separately. The `*` row always starts unchecked. Existing grants keep their permissions.
+
+**v0.5.0.** The default includes `read`, `write`, `shell`, `git` and `transfer` on each current machine. Before approving, clear all permissions except those you intend to grant. [Read-only setup for v0.5.0](install.md#6-connect-codex-with-read-only-access) shows which boxes to leave checked.
 
 | Capability | Tools |
 | --- | --- |
@@ -56,7 +60,7 @@ The client approval code is shown once, lasts 15 minutes, and is stored as a SHA
 
 `list_machines` works without a capability grant. Uncheck every capability the client does not need on each machine. Leave `*` unchecked unless access to every current and future machine is deliberate. Before approval, recheck every machine and capability.
 
-If the approval code is invalid, retry keeps the submitted selections that are still supported. A supported empty selection remains empty. Enter a current one-time code and retry. A new request after expiry starts with the safe defaults above.
+If the approval code is invalid, retry keeps the submitted selections that are still supported. A supported empty selection remains empty. Enter a current one-time code and retry. A new request after expiry starts with the defaults for your version.
 
 Start with `read` on one machine. Add `write` after checking the agent root. Add `transfer` to both ends only for an intended machine-to-machine file flow. Add `git` or `shell` only when the task needs them.
 
@@ -84,7 +88,7 @@ Authorization, token, registration, and revocation are limited to 30 requests a 
 
 ## Clients
 
-The generic MCP URL setup is in the README section [Connect any MCP client](../README.md#connect-any-mcp-client). A client that supports MCP Streamable HTTP and OAuth discovery can use this flow. A client that can send only a static bearer header can use a token. The end-to-end script verifies an `mcp-remote` bridge.
+[Connect an MCP client](relay.md#connect-an-mcp-client) covers the server URL and permissions. A client that supports MCP Streamable HTTP and OAuth discovery can use this flow. A client that can send only a static bearer header can use a token. The end-to-end script verifies an `mcp-remote` bridge.
 
 Protect the browser account that can reach the approval page and the relay owner account with MFA where the provider supports it. The relay has no user accounts and cannot enforce MFA itself. `--allow` and `--client-ca` on `fleet-relay serve` are the listener controls. See the [README security section](../README.md#security).
 
@@ -100,7 +104,7 @@ The `v0.4.0` dashboard listed devices, OAuth clients, OAuth grants, and the audi
 
 `fleet-agent enroll` without `--code` generates a device token locally and sends only the SHA-256 hash to `POST /api/v1/pair`, along with a one-time code it prints. The code expires in 10 minutes, is single-use, and the endpoint is rate-limited like enrollment. The owner approves it with `fleet-relay devices approve CODE` or at `/admin/pair` after a dashboard login with `fleet-relay oauth code` and submitting the same code. `fleet-relay devices revoke` marks the device revoked. The running relay closes that socket within a second. `fleet-relay enroll create` and `fleet-agent enroll --code` remain for a pre-shared code.
 
-To enable system reporting, stop the agent and set `"report_system": true` in the existing `agent.json`. Preserve the credential, machine identity, and roots, keep the file protected with mode `0600` on Unix-like systems, and restart the agent. The [README changes since v0.4.0](../README.md#changes-since-v040) include a standard-library script that updates the existing file without printing the credential. This setting has no enrollment CLI flag. Do not enroll again.
+In the source preview, use `fleet-agent report-system on` or `off` and restart the agent. On v0.5.0, stop the agent and edit the existing `agent.json`. The [system reporting guide](reference.md#system-reporting) covers both methods, including a script that preserves the machine identity, credential and folders. Keep the file private and do not enroll again to change this setting.
 
 ## Out of this cut
 

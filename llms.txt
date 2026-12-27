@@ -1,49 +1,26 @@
 # mcp-fleet
 
-> Self-hosted MCP relay. One URL for an AI client. One outbound agent per computer.
+> A self-hosted Model Context Protocol (MCP) server for connecting Codex and other MCP clients to Linux, macOS and Windows computers. One relay serves Streamable HTTP at `/mcp`. Agents connect out to the relay over WebSocket at `/agent/ws`. Start with the [README](README.md).
 
-mcp-fleet is a Go relay (`fleet-relay`) and a cross-platform agent (`fleet-agent`). The relay serves Streamable HTTP MCP at `/mcp`. Agents connect out over WebSocket. The relay stores machines, hashed credentials, and job metadata. It does not store file contents or command output.
+## Choose a setup
 
-`v0.4.0` contains the core relay and agent. `v0.5.0` adds the changes listed below. Download the archives and `checksums.txt` from the [v0.5.0 release](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0). Source and snapshot preflight checks passed. Unstamped builds of this branch print `dev`. Quickstart and guided join require this branch or a matching preview.
+- [Local quickstart for the source preview](docs/quickstart.md). With Go 1.25+, run `go run github.com/MohamedGamalSalem/mcp-fleet/cmd/fleet-relay@34b7d6727f7b quickstart --open` or `go run ./cmd/fleet-relay quickstart --open` from a checkout of that preview. Enter the terminal code in the dashboard. Add the printed MCP URL (default `http://127.0.0.1:8787/mcp`) to a client on the same computer and approve read access to the sample folder.
+- [Add another computer in the preview](docs/relay.md#pair-a-computer). Quickstart accepts no other devices. Set up a [private HTTPS relay](docs/relay.md#set-up-a-private-https-relay) you trust. Run `fleet-agent join` on the other computer, choose one folder, refresh **Pair** and approve its device code within 10 minutes. The agent enforces read-only access.
+- [Manual setup for v0.5.0](docs/install.md). Verify the [release archive](https://github.com/MohamedGamalSalem/mcp-fleet/releases/tag/v0.5.0) against `checksums.txt`. Use `fleet-relay serve`, pair with `fleet-agent enroll`, then start `fleet-agent run`. This version lacks `quickstart`, `join` and agent-side read-only mode.
 
-## Docs
+## Tasks and permissions
 
-- [README](README.md) covers release downloads, source builds, safe local pairing, Codex setup, private multi-machine setup, configuration, and security.
-- [Quickstart](README.md#quickstart) starts an isolated read-only workspace with `fleet-relay quickstart --open`. Use `fleet-agent join` for an existing trusted HTTPS relay, or `fleet-agent doctor` to check saved setup.
-- [Connect any MCP client](README.md#connect-any-mcp-client) explains OAuth and least-privilege capability selection.
-- [Changes since v0.4.0](README.md#changes-since-v040) covers v0.5.0 dashboard health, static-token rows, and optional system reporting.
-- [MCP tools](README.md#mcp-tools) contains the generated table of tool names and arguments.
-- [OAuth](docs/oauth.md) documents one authorization server for every spec-compliant client.
-- [v0.5.0 test report](docs/testing/e2e-v0.5.0.md) records the 2026-12-13 preflight checks for source, hosted CI, the full Linux script, and snapshot packaging on a disposable Ubuntu runner. It links the release and explains how to verify downloaded archives.
-- [Roadmap](ROADMAP.md) separates historical releases, v0.5.0, and later work.
-- [AGENTS.md](AGENTS.md) describes the repository layout, test commands, end-to-end check, and how to add a tool.
+- [Read the sample](README.md#mcp-tools). Call `list_machines`, then `read_file` with `{"machine":"local","path":"README.md"}`. Quickstart also exposes `list_dir`, `search_files` and `search_tools`.
+- [Check free disk space](docs/reference.md#system-reporting). With `read` access, `list_machines` includes fresh health data for online, unpaused agents that opt into system reporting. Reporting defaults to off.
+- [Review changes or run tests](https://github.com/MohamedGamalSalem/mcp-fleet/blob/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c/internal/relay/catalog.go). On an agent with read-only mode off, `git_status` and `git_diff` require `git`. Use `start_job` to run tests and `job_logs` to follow their output. Both require `shell`.
+- [Connect a client](docs/relay.md#connect-an-mcp-client). Start with `read` on one machine. On the v0.5.0 OAuth page, clear the preselected `write`, `shell`, `git` and `transfer` permissions and deselect other machines. The preview preselects only `read` when one machine is available and nothing when several are available. Existing grants keep their permissions.
+- [Security](README.md#security). Keep secrets outside shared folders. A `read` grant covers every non-denylisted file in all configured roots on that machine. By default, shell commands can access anything the agent's OS account can reach.
 
-## Commands
+## Reference
 
-- `fleet-relay serve --listen 127.0.0.1:8787 --public-url http://127.0.0.1:8787 --allow 127.0.0.1 --db PATH`
-- `fleet-agent enroll --relay URL --name NAME --root DIR --config PATH` prints a pairing code when `--code` is omitted
-- `fleet-relay devices approve --db PATH CODE` approves a device pairing code
-- `fleet-agent run --config PATH` keeps the outbound socket connected
-- `fleet-relay oauth code --db PATH` creates a one-time dashboard or MCP approval code
-- `codex mcp get fleet` checks for an existing Codex entry before adding or replacing a server
-- Create the one-time approval code before `codex mcp add fleet --url URL`. Codex may start OAuth immediately. Run `codex mcp login fleet` if login does not start or when reconnecting.
-- On this branch, new approvals preselect only `read` on a single machine. If multiple machines are available, select one explicitly. Existing grants keep their original permissions. Quickstart accepts only `local:read`.
-- `fleet-relay token create --name NAME --machines MACHINE --grant MACHINE=read --ttl 24h --db PATH` creates a least-privilege static token
-- `fleet-relay oauth client list`, `oauth grant list`, `token list`, and `audit list` inspect operator state
-- `fleet-agent service install --config PATH` installs one user service or logon task for the current OS account
-- `fleet-tray status --config PATH` reads agent connection status in release builds that include the tray
-
-## v0.5.0
-
-- Set `"report_system": true` in the existing `agent.json` to report system health. The default is false and there is no enrollment CLI flag.
-- With `read` access, `list_machines` can include `system` and `system_updated_at` for connected, unpaused reporting agents.
-- The authenticated `/admin` view adds health cards and static client-token grants without exposing raw token values.
-- Older agents omit the telemetry fields. Shell access is not required to read the fields through `list_machines`.
-- `v0.5.0` adds `.env`, `.env.*`, `id_dsa`, `agent.json`, `agent.json.status`, `*.p12`, `*.pfx`, `*.jks`, and `*.ppk` to the default denylist. Default and custom patterns match without case.
-- The release provides Linux and macOS `.tar.gz` archives and Windows `.zip` archives for amd64 and arm64. Verify each archive against [`checksums.txt`](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.5.0/checksums.txt).
-
-## Development
-
-- `go test ./...`
-- `go vet ./...`
-- `go run ./tools/gendocs`
+- [CLI reference](docs/reference.md) lists commands, flags, limits, system reporting, agent settings and sandbox boundaries. A source build may report `dev`. The [roadmap](ROADMAP.md) separates stable v0.5.0 from the preview.
+- [Contributing](AGENTS.md) covers the tests and generated tool catalog.
+- [OAuth guide](docs/oauth.md) covers discovery, approval, token rotation and revocation. For static tokens, omitting `--grant` gives every capability on the selected machines.
+- [Relay handlers](https://github.com/MohamedGamalSalem/mcp-fleet/blob/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c/internal/relay/mcp.go) define tool inputs and check permissions. The [agent](https://github.com/MohamedGamalSalem/mcp-fleet/blob/34b7d6727f7b8d30f541feea36d8fd5f2fa2099c/internal/agent/agent.go) also enforces read-only mode locally in the preview.
+- [Troubleshooting](docs/reference.md#troubleshooting) covers connection failures. In the preview, `fleet-agent doctor` checks saved settings and relay health without testing authentication.
+- [Guided setup checks](docs/testing/e2e-quickstart.md) and [v0.5.0 verification](docs/testing/e2e-v0.5.0.md) document separate test runs.
