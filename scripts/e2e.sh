@@ -171,8 +171,18 @@ sleep 0.8
 $RELAY enroll create --name spare --db "$DB" > "$LOG/enroll-spare.txt"
 CODE_S=$(sed -n 's/^enrollment code: //p' "$LOG/enroll-spare.txt")
 $AGENT enroll --relay http://127.0.0.1:8787 --code "$CODE_S" --name spare --root "$RUN/laptop" --config "$RUN/cfg/spare.json"
-$RELAY oauth code --db "$DB" > "$LOG/admin-code.txt"
+relay_pid=$("${TMUX[@]}" display-message -p -t e2e-relay '#{pane_pid}')
+printf '#!/bin/sh\necho MainPID=%s\n' "$relay_pid" > "$RUN/bin/systemctl"
+chmod +x "$RUN/bin/systemctl"
+(
+  mkdir -p "$RUN/operator/data"
+  cd "$RUN/operator"
+  touch data/fleet.db
+  PATH="$RUN/bin:$PATH" FLEET_DB= "$RELAY" oauth code > "$LOG/admin-code.txt"
+  test ! -s data/fleet.db
+)
 ADMIN_CODE=$(sed -n 's/^approval code: //p' "$LOG/admin-code.txt")
+test -n "$ADMIN_CODE"
 FLEET_E2E_URL=http://127.0.0.1:8787 \
 FLEET_E2E_TOKEN="$TOKEN_BOTH" \
 FLEET_E2E_ADMIN_CODE="$ADMIN_CODE" \
