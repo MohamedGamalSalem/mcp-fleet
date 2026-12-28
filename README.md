@@ -84,6 +84,8 @@ Open **Fleet Dashboard** on a connected computer or bookmark your private relayâ
 
 **First time?** [Upgrade the relay](docs/install.md#update-or-remove-fleet) to v0.7.0. Sign in once with an owner code from the relay and choose **Set up a passkey â†’ Save passkey**. Pick a phone or password manager you can use across devices. Only the relay needs to stay online for sign-in.
 
+On Linux, run `fleet-relay oauth code` as the user running `fleet-relay.service`. It finds the running service's database from any directory. For a different relay, [specify its database](docs/oauth.md#standalone-relay) with `--db`.
+
 ![Fleet sign-in page with one passkey button and a one-time code option](assets/passkey-login.png)
 
 Prefer a terminal? Run `fleet-agent dashboard`. Use `--config PATH` for a different agent configuration, `--relay URL` for a trusted relay or `--print` for the browser address. The relay needs an explicit HTTPS hostname in `--public-url`. [Setup and recovery](docs/relay.md#sign-in-with-a-passkey)

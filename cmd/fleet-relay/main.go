@@ -114,7 +114,7 @@ Usage:
   fleet-relay devices list
   fleet-relay devices approve CODE
   fleet-relay devices revoke --name MACHINE
-  fleet-relay oauth code [--ttl 15m]
+  fleet-relay oauth code [--ttl 15m] [--db PATH]
   fleet-relay oauth client list
   fleet-relay oauth client revoke --id CLIENT
   fleet-relay oauth grant list
@@ -132,6 +132,9 @@ Start with the sample folder or choose one existing project with --root.
 
 Environment:
   FLEET_DB   default database path (otherwise ./data/fleet.db)
+
+Without --db or FLEET_DB, oauth code first checks the running Linux
+fleet-relay.service. Run it as the service user.
 
 The relay stores token hashes, machine credentials hashes, job metadata, and a
 redacted audit log of tool calls. It does not store file contents, command
@@ -482,6 +485,26 @@ func machineCmd(args []string) error {
 	}
 }
 
+func openApprovalDB(path string) (*store.Store, error) {
+	if path == "" {
+		path = os.Getenv("FLEET_DB")
+	}
+	if path != "" {
+		return openDB(path)
+	}
+	path, err := serviceDB()
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		path = defaultDB()
+	}
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("cannot find the relay database: %w. Specify --db or set FLEET_DB", err)
+	}
+	return openDB(path)
+}
+
 func oauthCmd(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("oauth requires code, client, or grant")
@@ -490,12 +513,12 @@ func oauthCmd(args []string) error {
 	case "code":
 		fs := flag.NewFlagSet("oauth code", flag.ContinueOnError)
 		ttl := fs.Duration("ttl", 15*time.Minute, "code lifetime")
-		dbPath := fs.String("db", defaultDB(), "sqlite database path")
+		dbPath := fs.String("db", "", "sqlite database path (overrides FLEET_DB and service discovery)")
 		fs.SetOutput(os.Stderr)
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
-		st, err := openDB(*dbPath)
+		st, err := openApprovalDB(*dbPath)
 		if err != nil {
 			return err
 		}

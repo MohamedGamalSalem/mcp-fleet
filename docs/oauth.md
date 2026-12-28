@@ -36,7 +36,15 @@ Both paths accept only `local:read`. Wildcards and other capabilities are reject
 
 Pair the computer first. `fleet-agent enroll` without `--code` prints a device pairing code. Approve that code with `fleet-relay devices approve CODE` or from `/admin/pair`. The device code expires in 10 minutes and works once.
 
-Then create the client approval code.
+On Linux, run `fleet-relay oauth code` as the account running the system unit `fleet-relay.service`. If the unit has a dedicated user, an administrator can run the following command.
+
+```bash
+sudo -u "$(systemctl show fleet-relay -p User --value)" fleet-relay oauth code
+```
+
+An explicit `--db` takes precedence over your shell's `FLEET_DB`. With neither set, the command looks up the running service's database, including paths relative to its working directory. If the service runs as another user, the command stops and tells you how to run it as that user.
+
+Without a running system unit, the command looks for an existing `./data/fleet.db`. For a custom location or another relay, use the same path you gave `serve`.
 
 ```bash
 fleet-relay oauth code --db /var/lib/mcp-fleet/fleet.db
