@@ -1,11 +1,11 @@
-MCP Fleet v0.7.0  |  Start here
+MCP Fleet v0.7.1  |  Start here
 
 Keep this folder together. You can move it to your home folder.
 Fleet chooses the right program automatically. No Go installation is needed.
 
 Already joined a private relay? Open Fleet Dashboard in this folder.
 Sign in with a passkey. For first-time setup or recovery, see
-https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.0/docs/relay.md#sign-in-with-a-passkey
+https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.1/docs/relay.md#sign-in-with-a-passkey
 
 1. Install Fleet for your user. Extract this entire folder first.
 
@@ -20,7 +20,7 @@ https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.0/docs/relay.md#sign-in
 
    There is no Apple notarization or Windows publisher signature.
    If blocked, keep security protections on and check the download.
-   https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.0/docs/install.md
+   https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.1/docs/install.md
 
 
 2. Leave the Fleet window open. Enter its one-time code on the Fleet
@@ -51,7 +51,7 @@ On a private relay, choose Fleet Dashboard > Terminal. Sign in with a
 passkey and confirm each session. Only a device you explicitly enable
 can offer a shell. It runs with that OS user's access, including files
 outside shared folders. Start Fleet and Join Fleet stay read-only.
-https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.0/docs/relay.md#open-a-dashboard-terminal
+https://github.com/MohamedGamalSalem/mcp-fleet/blob/v0.7.1/docs/relay.md#open-a-dashboard-terminal
 
 Help and updates
 https://github.com/MohamedGamalSalem/mcp-fleet#quickstart

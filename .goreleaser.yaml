@@ -79,6 +79,7 @@ archives:
       - docs/testing/e2e-v0.6.0.md
       - docs/testing/e2e-v0.6.1.md
       - docs/testing/e2e-v0.7.0.md
+      - docs/testing/e2e-v0.7.1.md
       - src: "scripts/launch/{{ .Os }}/*"
         strip_parent: true
         info:
@@ -219,6 +220,10 @@ changelog:
 release:
   name_template: "MCP Fleet {{ .Tag }}"
   header: |
+    ## Sign in to the running relay
+
+    On Linux, run `fleet-relay oauth code` as the account running `fleet-relay.service`. The command now finds the service's database from any directory, even if a local database exists. If you use another relay, specify `--db` or set `FLEET_DB`. [Sign-in instructions](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/oauth.md#standalone-relay) · [Patch tests](https://github.com/MohamedGamalSalem/mcp-fleet/blob/{{ .Tag }}/docs/testing/e2e-v0.7.1.md)
+
     ## Open a remote terminal in Fleet Dashboard
 
     Choose a paired Mac, Windows PC or Linux server, click **Open terminal** and confirm with your passkey. Check a build, use Git and end the session in your browser. Your AI apps keep their existing permissions.

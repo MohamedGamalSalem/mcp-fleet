@@ -2,7 +2,7 @@
 
 [Back to mcp-fleet](../README.md) · [Quickstart](quickstart.md) · [Manual setup](install.md) · [Private relay](relay.md)
 
-This reference covers [v0.7.0](install.md), including the [dashboard terminal](#dashboard-terminal), desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
+This reference covers [v0.7.1](install.md), including the [dashboard terminal](#dashboard-terminal), desktop installer, Quickstart, guided pairing, read-only mode and diagnostics.
 
 - [Relay commands](#fleet-relay) and [agent commands](#fleet-agent)
 - [Agent configuration](#agent-configuration), [services](#service-behavior) and [limits](#limits)
@@ -21,7 +21,7 @@ The examples assume the [command-line programs](install.md#choose-your-download)
 | `quickstart` | `--open` (launch a browser and enable Open folder), `--root DIR` (one read-only project), `--port` (default `8787`, `0` selects a free port), `--report-system` (opt in for this run) |
 | `serve` | `--listen` (default `127.0.0.1:8787`), `--db` (default `./data/fleet.db` or `FLEET_DB`), `--catalog` (default `catalog.json` next to the database), `--public-url` (origin clients use, set to the full HTTPS origin with a DNS hostname for [dashboard passkeys](relay.md#sign-in-with-a-passkey)), `--tls-cert`, `--tls-key`, `--client-ca` (require a client certificate signed by this PEM CA), `--allow` (repeatable source IP or CIDR, omit to allow every source) |
 | `token create` | `--name`, `--machines` (comma-separated names, or `*`), `--ttl` (optional, `0` means no expiry), `--grant machine=read,write,shell,git,transfer,browser,computer` (repeatable, omit for every capability), `--db` |
-| `oauth code` | `--ttl` (default `15m`), `--db` |
+| `oauth code` | `--ttl` (default `15m`). Database selection in order of precedence is `--db`, `FLEET_DB`, [running Linux system service](oauth.md#standalone-relay), then an existing `./data/fleet.db`. |
 | `oauth client list` / `oauth client revoke` | `--db`, revoke takes `--id` |
 | `oauth grant list` / `oauth grant revoke` | `--db`, revoke takes `--id` |
 | `token list` / `token revoke` | `--db`, revoke takes `--name` |
@@ -284,7 +284,7 @@ Do not place owner credentials, the relay database, TLS private keys, or unrelat
 | No browser appeared | Open the dashboard address printed in the Fleet window. On macOS or Windows, check that you extracted the whole archive. |
 | The code was rejected | Press Enter in the local Fleet window for a fresh sign-in code. Pairing a different device uses a separate code from Join Fleet. |
 | Port 8787 is busy | Check for another Fleet window. Use `fleet-relay quickstart --port 0` to pick an available port and copy the new address. |
-| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.7.0 programs](install.md) to use the guided flow. |
+| `quickstart` or `join` is unknown | Check `fleet-relay --version` or `fleet-agent --version`. v0.5.0 uses manual setup. Install both [v0.7.1 programs](install.md) to use the guided flow. |
 | Passkey sign-in is missing | Open the relay’s configured HTTPS hostname and port in a modern browser. [Save a passkey](relay.md#sign-in-with-a-passkey) after your first owner login. Quickstart always uses the Fleet window’s code. |
 | A joined device is offline | Run `fleet-agent doctor` with the same `--config` if needed. Check the device on the relay dashboard. Use **Join Fleet** again to reconnect. |
 | `fleet-relay` or `fleet-agent` is not found | Run `export PATH="$HOME/.local/bin:$PATH"` in that terminal and add the same directory to your shell profile for independent terminals. Source builds use `$HOME/mcp-fleet-demo/bin`. |

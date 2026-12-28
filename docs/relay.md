@@ -77,7 +77,7 @@ Pairing a computer does not grant dashboard access. Keep all passkeys private. E
 
 ## Open a dashboard terminal
 
-**On a computer you trust**, use a browser to run a shell on a paired Mac, Windows PC or Linux server, including an Oracle Linux VM. The relay and selected agent both need [v0.7.0](install.md#update-or-remove-fleet). You can leave your other agents alone.
+**On a computer you trust**, use a browser to run a shell on a paired Mac, Windows PC or Linux server, including an Oracle Linux VM. The relay and selected agent both need [v0.7.0 or later](install.md#update-or-remove-fleet). You can leave your other agents alone.
 
 **Check the account first.** The shell can access everything the agent’s OS user can reach, including files outside shared folders and the agent’s own credentials. Use a dedicated standard account without admin or sudo rights. Keep secrets out of commands. The relay handles keystrokes and screen output in transit.
 
@@ -120,7 +120,7 @@ Use the buttons under the shell for special keys. On a keyboard, Shift+Tab moves
 
 | What you see | What to check |
 | --- | --- |
-| No Terminal tab | Use the standalone v0.7.0 relay at its configured HTTPS hostname. Local Quickstart only shares files. |
+| No Terminal tab | Use the standalone v0.7.0 or later relay at its configured HTTPS hostname. Local Quickstart only shares files. |
 | Use a private connection | Check the relay’s own TLS certificate, private listener, DNS name, port and private-only `--allow` entries. Check both devices’ network access. |
 | Read-only or Terminal off | Check the agent version and how it was started. Only the foreground process with explicit opt-in offers Terminal. |
 | Offline or paused | Check the agent on the target device and confirm the owner still intends to allow access. Refresh devices after it reconnects. |

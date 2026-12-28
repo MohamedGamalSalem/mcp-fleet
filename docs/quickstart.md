@@ -8,13 +8,13 @@ Quickstart opens a private workspace on this computer. Try the sample README wit
 
 ## Start Fleet
 
-Download **v0.7.0** and extract the whole folder. Each download works with both Intel/AMD and ARM 64-bit computers.
+Download **v0.7.1** and extract the whole folder. Each download works with both Intel/AMD and ARM 64-bit computers.
 
 | Get MCP Fleet | Open the extracted **MCP Fleet** folder |
 | --- | --- |
-| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
-| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
-| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
 
 **Install Fleet** adds shortcuts for your user and starts Quickstart. Next time, open **Start Fleet** from the Windows Start menu, the Linux applications menu or **Home → Applications → MCP Fleet** in Finder. Fleet runs only when you open it.
 

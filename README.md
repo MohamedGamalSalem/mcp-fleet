@@ -4,17 +4,17 @@
 
 [Try the read-only sample](#quickstart) · [Watch the 9-second demo](assets/terminal.gif) · [Open a remote terminal](#dashboard-terminal)
 
-## Download v0.7.0
+## Download v0.7.1
 
 **Choose your computer.** Fleet picks the right version for 64-bit Intel, AMD or ARM, including Apple silicon. No Go, Git or administrator account needed.
 
 | Get MCP Fleet | Open the extracted **MCP Fleet** folder |
 | --- | --- |
-| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
-| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
-| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
+| [**Download for Mac**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-macOS.zip) | Unzip, then double-click **Install Fleet.command**. |
+| [**Download for Windows**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-Windows.zip) | Right-click the ZIP → **Extract All**, then double-click **Install Fleet.cmd**. |
+| [**Download for Linux**](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/MCP-Fleet-Linux.tar.gz) | Extract, then run **Install Fleet.sh** as a program or use `sh "Install Fleet.sh"` in that folder. |
 
-**Install Fleet** opens the dashboard and adds **Start Fleet** for next time. Just trying it? Open **Start Fleet** in the extracted folder to skip installation. [Where to find Fleet](docs/install.md#install-for-just-your-account) · [Checksums](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.0/checksums.txt)
+**Install Fleet** opens the dashboard and adds **Start Fleet** for next time. Just trying it? Open **Start Fleet** in the extracted folder to skip installation. [Where to find Fleet](docs/install.md#install-for-just-your-account) · [Checksums](https://github.com/MohamedGamalSalem/mcp-fleet/releases/download/v0.7.1/checksums.txt)
 
 These builds lack Apple notarization and a Windows publisher signature. If your system blocks a file, keep its protections on and [check the download](docs/install.md#verify-a-download).
 
@@ -31,7 +31,7 @@ Check a Git branch or run a build on a paired computer from your browser. The ma
 
 [Still image](assets/terminal.png) · [Phone view](assets/terminal-mobile.png)
 
-1. **On the computer you want to control**, use a [private HTTPS relay and eligible agent](docs/relay.md#open-a-dashboard-terminal), both on v0.7.0. Stop the current agent when idle. Run `fleet-agent run --dashboard-terminal` as a standard user. Keep that window open.
+1. **On the computer you want to control**, use a [private HTTPS relay and eligible agent](docs/relay.md#open-a-dashboard-terminal), both on v0.7.0 or later. Stop the current agent when idle. Run `fleet-agent run --dashboard-terminal` as a standard user. Keep that window open.
 2. **In your browser**, open **Fleet Dashboard** and sign in with a passkey. Choose **Terminal** and select the computer. Click **Open terminal** and confirm with your passkey again.
 3. **Finish with End session.** Stop the agent and start it normally to turn off terminal access.
 
@@ -82,7 +82,7 @@ Quickstart runs only on this computer. Approved apps can read and search the sta
 
 Open **Fleet Dashboard** on a connected computer or bookmark your private relay’s HTTPS address. Choose **Sign in with a passkey** and confirm with your screen lock, phone or security key.
 
-**First time?** [Upgrade the relay](docs/install.md#update-or-remove-fleet) to v0.7.0. Sign in once with an owner code from the relay and choose **Set up a passkey → Save passkey**. Pick a phone or password manager you can use across devices. Only the relay needs to stay online for sign-in.
+**First time?** [Upgrade the relay](docs/install.md#update-or-remove-fleet) to v0.7.1. Sign in once with an owner code from the relay and choose **Set up a passkey → Save passkey**. Pick a phone or password manager you can use across devices. Only the relay needs to stay online for sign-in.
 
 On Linux, run `fleet-relay oauth code` as the user running `fleet-relay.service`. It finds the running service's database from any directory. For a different relay, [specify its database](docs/oauth.md#standalone-relay) with `--db`.
 
@@ -92,13 +92,13 @@ Prefer a terminal? Run `fleet-agent dashboard`. Use `--config PATH` for a differ
 
 ### Add another computer
 
-Open **Pair** on your private relay. On the other computer, [download Fleet](#download-v070), extract the folder and open **Join Fleet**. Paste the relay address. Choose a name and folder, then confirm. Refresh **Pair**, check the device name and enter its code within 10 minutes. Leave the agent running. It enforces read-only access. [Pairing guide](docs/relay.md#pair-a-computer)
+Open **Pair** on your private relay. On the other computer, [download Fleet](#download-v071), extract the folder and open **Join Fleet**. Paste the relay address. Choose a name and folder, then confirm. Refresh **Pair**, check the device name and enter its code within 10 minutes. Leave the agent running. It enforces read-only access. [Pairing guide](docs/relay.md#pair-a-computer)
 
 <a id="changes-since-v040"></a>
 
 ## Manual setup
 
-Running a private server or automating installation? Use the [v0.7.0 command-line downloads](docs/install.md#choose-your-download) and follow the [standalone relay and agent guide](docs/install.md#run-the-relay-and-agent). Developers can [build from source](docs/install.md#build-the-source).
+Running a private server or automating installation? Use the [v0.7.1 command-line downloads](docs/install.md#choose-your-download) and follow the [standalone relay and agent guide](docs/install.md#run-the-relay-and-agent). Developers can [build from source](docs/install.md#build-the-source).
 
 **Upgrading from v0.5.0?** Review existing app permissions. They stay in place when you upgrade. New approvals start with `read` on one available machine or nothing selected if there are several. [Permission boundaries](docs/reference.md#sandbox-boundaries)
 
@@ -156,5 +156,5 @@ Quickstart offers `list_machines`, `search_tools`, `list_dir`, `read_file` and `
 ## Configuration and CLI reference
 
 - [Commands, agent settings and limits](docs/reference.md) · [Changes since v0.4.0](docs/reference.md#changes-since-v040)
-- [v0.7.0 terminal tests](docs/testing/e2e-v0.7.0.md) · [v0.6.1 tests](docs/testing/e2e-v0.6.1.md) · [v0.6.0 tests](docs/testing/e2e-v0.6.0.md) · [Quickstart tests](docs/testing/e2e-quickstart.md) · [v0.5.0 tests](docs/testing/e2e-v0.5.0.md) · [Roadmap](ROADMAP.md)
+- [v0.7.1 sign-in tests](docs/testing/e2e-v0.7.1.md) · [v0.7.0 terminal tests](docs/testing/e2e-v0.7.0.md) · [v0.6.1 tests](docs/testing/e2e-v0.6.1.md) · [v0.6.0 tests](docs/testing/e2e-v0.6.0.md) · [Quickstart tests](docs/testing/e2e-quickstart.md) · [v0.5.0 tests](docs/testing/e2e-v0.5.0.md) · [Roadmap](ROADMAP.md)
 - [Contributing](docs/reference.md#contributing) · [Guide for AI tools](llms.txt) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
